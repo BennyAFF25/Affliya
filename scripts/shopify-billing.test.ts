@@ -6,7 +6,7 @@ import { NextRequest } from 'next/server';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { resolveBillingRoute, isStripeBillingEligible } from '../lib/shopify/billingRoute';
 import { billingConfig, subscriptionCreateVariables, appSubscriptionCreate, appSubscriptionCancel, querySubscription,
-  stripeBillingEligible, growthPrice, claimShopifyBilling, shopifyTrialEligible, confirmShopifyBilling, changeShopifyPlan, uninstallShopifyBilling, mapShopifyStatus, syncShopifyBilling } from '../lib/shopify/billing';
+  stripeBillingEligible, growthPrice, claimShopifyBilling, shopifyTrialEligible, confirmShopifyBilling, changeShopifyPlan, uninstallShopifyBilling, redactShopifyBilling, mapShopifyStatus, syncShopifyBilling } from '../lib/shopify/billing';
 import { protectedCallbackUrl } from '../lib/shopify/admin';
 import { encryptToken } from '../lib/shopify/security';
 import { syncBusinessEntitlementFromStripeSubscription } from '../utils/businessSubscriptions';
@@ -297,6 +297,43 @@ async function main() {
   assert.equal(requestedTrialDays.at(-1), 0, 'used trial is not offered again');
   await assert.rejects(changeShopifyPlan(db, businessId, 'growth', vars.returnUrl, request), /reconciliation/);
 
+  {
+    // shop/redact: billing row deleted; trial evidence carried to the entitlement first.
+    const subs: Row[] = [
+      { business_id: 'b1', shop_domain: 'redact.myshopify.com', trial_used: true, trial_started_at: '2026-11-01' },
+      { business_id: 'b2', shop_domain: 'keep.myshopify.com', trial_used: false, trial_started_at: null },
+    ];
+    const ents: Row[] = [{ business_id: 'b1', growth_trial_used: false }, { business_id: 'b2', growth_trial_used: false }];
+    const tables: Record<string, Row[]> = { shopify_app_subscriptions: subs, business_entitlements: ents };
+    let fail = false;
+    const db = { from(table: string) {
+      const filters: Array<[string, unknown]> = [];
+      let mode: 'select' | 'update' | 'delete' = 'select'; let patch: Row = {};
+      const match = (r: Row) => filters.every(([k, v]) => r[k] === v);
+      const chain: any = {
+        select() { return chain; }, update(p: Row) { mode = 'update'; patch = p; return chain; }, delete() { mode = 'delete'; return chain; },
+        eq(k: string, v: unknown) { filters.push([k, v]); return chain; },
+        then(resolve: (v: unknown) => void) {
+          if (fail) return resolve({ data: null, error: { message: 'down' } });
+          const rows = tables[table];
+          if (mode === 'select') return resolve({ data: rows.filter(match), error: null });
+          if (mode === 'update') { rows.filter(match).forEach(r => Object.assign(r, patch)); return resolve({ data: null, error: null }); }
+          for (let i = rows.length - 1; i >= 0; i--) if (match(rows[i])) rows.splice(i, 1);
+          return resolve({ data: null, error: null });
+        },
+      };
+      return chain;
+    } } as unknown as SupabaseClient;
+    fail = true;
+    await assert.rejects(redactShopifyBilling(db, 'redact.myshopify.com'), /database/);
+    fail = false;
+    await redactShopifyBilling(db, 'redact.myshopify.com');
+    assert.deepEqual(subs.map(r => r.shop_domain), ['keep.myshopify.com'], 'only the redacted shop row is deleted');
+    assert.equal(ents[0].growth_trial_used, true, 'consumed Shopify trial carried to entitlement');
+    assert.equal(ents[1].growth_trial_used, false);
+    await redactShopifyBilling(db, 'redact.myshopify.com');
+    assert.match(readFileSync('app/api/shopify/webhooks/route.ts', 'utf8'), /await redactShopifyBilling\(admin, domain\)/);
+  }
   const sql = readFileSync('supabase/migrations/20261116120000_shopify_billing.sql', 'utf8');
   assert.match(sql, /ENABLE ROW LEVEL SECURITY/);
   assert.match(sql, /REVOKE ALL ON public.shopify_app_subscriptions FROM PUBLIC, anon, authenticated/);
