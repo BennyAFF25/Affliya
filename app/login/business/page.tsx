@@ -1,7 +1,7 @@
 "use client";
 import { getAccountRole } from "../../../utils/affiliate/accountRole";
 import { safeBusinessReturnTo } from "../../../utils/safeBusinessReturnTo";
-import { businessLoginDestination } from "../../../utils/businessLoginDestination";
+import { businessLoginDestination, SHOPIFY_COMPLETE_PATH } from "../../../utils/businessLoginDestination";
 
 import React, { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
@@ -34,7 +34,10 @@ export default function BusinessLogin() {
           return;
         }
         const destination = await businessLoginDestination(next);
-        if (!cancelled) router.replace(destination);
+        if (cancelled) return;
+        // /business/shopify/complete is a server route, not a page: use a full navigation so its redirect is followed.
+        if (destination === SHOPIFY_COMPLETE_PATH) window.location.assign(destination);
+        else router.replace(destination);
       } catch {
         if (!cancelled) {
           setError("Login failed. Please try again.");
@@ -83,7 +86,9 @@ export default function BusinessLogin() {
           setError("This account is not registered as a business.");
           return;
         }
-        router.replace(await businessLoginDestination(returnTo));
+        const destination = await businessLoginDestination(returnTo);
+        if (destination === SHOPIFY_COMPLETE_PATH) window.location.assign(destination);
+        else router.replace(destination);
       }
     } catch (err) {
       console.error("[Business login] unexpected error", err);

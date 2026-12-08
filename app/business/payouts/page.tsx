@@ -477,7 +477,9 @@ export default function BusinessPayoutsPage() {
           {/* Toolbar */}
           <div className="relative z-10 mt-4 rounded-xl border border-[var(--border)] bg-[var(--secondary)]/60 px-4 py-3 text-xs text-[var(--muted-foreground)]">
             <span className="font-semibold text-[var(--foreground)]">Fee disclosure:</span>{" "}
-            payout principal = affiliate amount, Nettmark fee = platform fee charged on top, and Stripe fee is shown separately when available.
+            {businessPayoutFeeBps === 0
+              ? "payout principal = affiliate amount. The Nettmark fee is waived for brands billed through the Shopify App Store, and the Stripe fee is shown separately when available."
+              : "payout principal = affiliate amount, Nettmark fee = platform fee charged on top, and Stripe fee is shown separately when available."}
           </div>
 
           <div className="relative z-10 mt-6 flex flex-wrap items-center gap-3">

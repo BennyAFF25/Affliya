@@ -52,7 +52,11 @@ export async function appSubscriptionCreate(shop: string, token: string, returnU
         confirmationUrl appSubscription { ${fields} } userErrors { field message } } }`,
     variables, request);
   const result = data.appSubscriptionCreate;
-  if (result?.userErrors?.length) throw new Error('billing_create_rejected');
+  if (result?.userErrors?.length) {
+    // Shopify's validation messages carry no secrets; log them so a rejected charge is diagnosable from runtime logs.
+    console.error('[shopify-billing] appSubscriptionCreate rejected', { shop, userErrors: result.userErrors.map((e: { field?: string[] | null; message?: string }) => ({ field: e.field ?? null, message: e.message })) });
+    throw new Error('billing_create_rejected');
+  }
   if (!result?.appSubscription?.id || !result.confirmationUrl) throw new Error('billing_create_failed');
   return result as { confirmationUrl: string; appSubscription: ShopifySubscription };
 }

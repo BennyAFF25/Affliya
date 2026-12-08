@@ -1,5 +1,5 @@
 "use client";
-import { businessContinuationDestination } from "../../../utils/safeBusinessReturnTo";
+import { businessContinuationDestination, safeBusinessReturnTo } from "../../../utils/safeBusinessReturnTo";
 import React, { useEffect, useRef, useState } from "react";
 import { resolveBusinessPlanChoice } from "../../../utils/businessPlanChoice";
 import { useRouter } from "next/navigation";
@@ -51,6 +51,11 @@ export default function ChooseBusinessPlanPage() {
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || "Could not load Growth details.");
         if (cancelled) return;
+        // Safety net: a pending Shopify install is always completed before the plan choice is shown.
+        if (safeBusinessReturnTo(new URLSearchParams(window.location.search).get("next"))?.split("?")[0] === "/business/shopify/complete") {
+          window.location.replace("/business/shopify/complete");
+          return;
+        }
         setBusinessId(result.businessId);
         setContext(result);
         if (result.planFirst && result.planSelectionComplete &&
@@ -100,6 +105,13 @@ export default function ChooseBusinessPlanPage() {
     return () => { cancelled = true; if (timer) clearTimeout(timer); };
   }, [businessId, context, router]);
 
+  // Coming back from a Shopify/Stripe approval page (browser Back, bfcache) must not leave the buttons stuck on "Opening…".
+  useEffect(() => {
+    const reset = (event: PageTransitionEvent) => { if (event.persisted) setBusy(null); };
+    window.addEventListener("pageshow", reset);
+    return () => window.removeEventListener("pageshow", reset);
+  }, []);
+
   const chooseFree = async () => {
     if (busy || returnPending) return;
     setBusy("free"); setError(null);
@@ -119,7 +131,7 @@ export default function ChooseBusinessPlanPage() {
       const termsAcceptanceId = consent ? await recordTermsAcceptance({ context: consent.context, businessId, summaryShown: consent.summaryShown }) : null;
       const response = await fetch(context?.billingProvider === "shopify" ? "/api/shopify/billing" : "/api/business-subscription/create-checkout-session", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ businessId, termsAcceptanceId, plan: "growth", returnTo: businessContinuationDestination("/business/choose-plan", new URLSearchParams(window.location.search).get("next")), requireTrial: !resumeSubscription, intendedAction: resumeSubscription ? "continue_growth_subscription" : "start_growth_trial", attribution: getAttributionFromWindow() }) });
-      const result = await response.json();
+      const result = await response.json().catch(() => ({}));
       if (result.ok || result.status === "already_subscribed" || result.status === "grandfathered") { continueTo(context?.planFirst && !context.offerId ? "/onboarding/for-business" : "/business/my-business"); return; }
       if (!response.ok || !result.url) throw new Error(result.error || result.message || "Could not start checkout.");
       window.location.assign(result.url);
