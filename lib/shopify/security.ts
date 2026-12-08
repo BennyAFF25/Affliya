@@ -31,7 +31,8 @@ export function verifyWebhookHmac(raw: Buffer, header: string | null, secret: st
   if (!header || header.length !== 44 || !/^[A-Za-z0-9+/]{43}=$/.test(header)) return false;
   return equal(Buffer.from(header, "base64"), createHmac("sha256", secret).update(raw).digest());
 }
-export type OAuthState = { nonce: string; userId: string | null; businessId: string | null; shop: string; issuedAt: number };
+// appStore: the install was launched from Shopify (signed hmac), even if this browser already has a Nettmark session.
+export type OAuthState = { nonce: string; userId: string | null; businessId: string | null; shop: string; issuedAt: number; appStore?: boolean };
 export function signState(state: OAuthState, secret: string): string {
   const payload = Buffer.from(JSON.stringify(state)).toString("base64url");
   return `${payload}.${createHmac("sha256", secret).update(payload).digest("base64url")}`;

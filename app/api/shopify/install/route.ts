@@ -17,7 +17,9 @@ export async function GET(req: NextRequest) {
     const shop = normalizeShop(params.get("shop") || "");
     const session = await optionalBusiness();
     const randomNonce = nonce();
-    const state = signState({ nonce: randomNonce, userId: session?.user.id ?? null, businessId: session?.businessId ?? null, shop, issuedAt: Date.now() }, stateSecret());
+    const state = signState({ nonce: randomNonce, userId: session?.user.id ?? null, businessId: session?.businessId ?? null, shop, issuedAt: Date.now(),
+      // hmac was verified above: a signed launch means the install started in Shopify, not in Nettmark.
+      ...(params.has("hmac") ? { appStore: true } : {}) }, stateSecret());
     const url = new URL(`https://${shop}/admin/oauth/authorize`);
     url.searchParams.set("client_id", env("SHOPIFY_CLIENT_ID"));
     url.searchParams.set("scope", requiredScopes().join(","));

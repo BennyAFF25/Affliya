@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { createRouteHandlerClient } from "@supabase/auth-helpers-nextjs";
 import { createServerSupabaseClient } from "../../../../utils/businessSubscriptions";
+import { PENDING_COOKIE, pendingId } from "../../../../lib/shopify/pending";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,5 +25,12 @@ export async function GET() {
   if (profile.role !== "business") return NextResponse.json({ required: false }, { status: 403 });
   const selected = Boolean(freeChoice || entitlement?.is_grandfathered || entitlement?.stripe_subscription_id ||
     ["subscription_trialing", "subscription_active", "subscription_past_due", "subscription_unpaid", "subscription_incomplete"].includes(entitlement?.billing_status || ""));
-  return NextResponse.json({ required: !selected, onboardingCompleted: profile.onboarding_completed === true }, { headers: { "Cache-Control": "private, no-store" } });
+  // A Shopify install that is waiting to be attached to this account must be finished before any plan screen.
+  let shopifyPending = false;
+  try {
+    const id = pendingId((await cookies()).get(PENDING_COOKIE)?.value);
+    const { data: pending } = await admin.from("shopify_pending_installs").select("user_id,expires_at").eq("id", id).maybeSingle();
+    shopifyPending = Boolean(pending && Date.parse(pending.expires_at) > Date.now() && (pending.user_id === null || pending.user_id === user.id));
+  } catch { /* no valid pending install cookie */ }
+  return NextResponse.json({ required: !selected, onboardingCompleted: profile.onboarding_completed === true, shopifyPending }, { headers: { "Cache-Control": "private, no-store" } });
 }

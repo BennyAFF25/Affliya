@@ -126,7 +126,7 @@ const faqs = [
   },
   {
     q: "How does Nettmark make money?",
-    a: "Growth is A$49/month after The 14-Day Affiliate-Funded Launch (14 days free) (card required, cancel anytime). There's also a 2.2% platform fee on wallet top-ups and business payouts. A Free plan exists for organic promotion only, with no paid affiliate ads. Stripe processing fees may also apply.",
+    a: "Growth is A$49/month after The 14-Day Affiliate-Funded Launch (14 days free) (card required, cancel anytime). There's also a 2.2% platform fee on wallet top-ups and business payouts (no payout fee for brands billed through the Shopify App Store). A Free plan exists for organic promotion only, with no paid affiliate ads. Stripe processing fees may also apply.",
   },
 ];
 

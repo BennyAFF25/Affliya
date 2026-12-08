@@ -38,9 +38,11 @@ function CreateAccountInner() {
   const isBusiness = role === 'business';
 
   const businessAttribution = extractAttributionFromSearchParams(new URLSearchParams(sp.toString()));
+  // A brand arriving from the Shopify install finishes the connection first, then picks a plan billed through Shopify.
+  const shopifyInstall = isBusiness && safeBusinessReturnTo(sp.get('next'))?.split('?')[0] === '/business/shopify/complete';
   const onboardingPath = role === 'affiliate'
     ? affiliateOnboardingPath(sp.get('offerId'), sp.get('mode'))
-    : businessContinuationDestination(buildHrefWithAttribution(`/business/choose-plan?plan=${resolveBusinessPlanChoice(sp.get('plan'))}`, businessAttribution), safeBusinessReturnTo(sp.get('next')));
+    : shopifyInstall ? '/business/shopify/complete' : businessContinuationDestination(buildHrefWithAttribution(`/business/choose-plan?plan=${resolveBusinessPlanChoice(sp.get('plan'))}`, businessAttribution), safeBusinessReturnTo(sp.get('next')));
 
   useEffect(() => {
     try {
@@ -306,7 +308,9 @@ function CreateAccountInner() {
 
             <p className="mt-6 max-w-lg text-[17px] leading-8 text-white/50">
               {isBusiness
-                ? 'Create your account, start The 14-Day Affiliate-Funded Launch with a card, then publish your offer. Growth is A$49/month afterward; cancel anytime.'
+                ? shopifyInstall
+                ? 'Create your account and we finish connecting your Shopify store. Start free, or try Growth with a 14-day trial billed through Shopify (A$49/month afterward); cancel anytime.'
+                : 'Create your account, start The 14-Day Affiliate-Funded Launch with a card, then publish your offer. Growth is A$49/month afterward; cancel anytime.'
                 : 'Create your account, browse available offers and start building campaigns around the products you want to promote.'}
             </p>
 
@@ -329,7 +333,7 @@ function CreateAccountInner() {
 
             <div className="mt-7 flex items-center gap-3 text-xs text-white/34">
               <ShieldCheck className="h-4 w-4 text-[#00C2CB]/65" strokeWidth={1.6} />
-              {isBusiness ? '14 days free, then A$49/month. Card required for Growth. Cancel anytime.' : 'No card required to create an account.'}
+              {isBusiness ? (shopifyInstall ? 'Free to start. Growth is A$49/month with a 14-day trial, billed through Shopify. Cancel anytime.' : '14 days free, then A$49/month. Card required for Growth. Cancel anytime.') : 'No card required to create an account.'}
             </div>
           </div>
         </section>
@@ -361,7 +365,7 @@ function CreateAccountInner() {
                   </h2>
                   <p className="mt-3 max-w-md text-sm leading-6 text-white/45">
                     {isBusiness
-                      ? 'Next: choose The 14-Day Affiliate-Funded Launch, then set up your first offer.'
+                      ? (shopifyInstall ? 'Next: we connect your Shopify store, then you choose your plan.' : 'Next: choose The 14-Day Affiliate-Funded Launch, then set up your first offer.')
                       : 'Choose a brand and prepare your first promotion. You can add your public name and payout details later.'}
                   </p>
                 </div>
@@ -474,7 +478,9 @@ function CreateAccountInner() {
               <div className="mt-7 flex items-start gap-3 border-t border-white/[0.06] pt-5 text-xs leading-5 text-white/32">
                 <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#00C2CB]/70" />
                 <p>
-                  {termsV2
+                  {shopifyInstall
+                    ? <>Next: we finish connecting your Shopify store, then you choose Free (organic affiliates only) or Growth (14-day free trial, then A$49/month billed through Shopify; no card needed on Nettmark). By continuing, you agree to our <a className="underline" href="/legal/privacy/terms-of-service">Terms</a> and <a className="underline" href="/legal/privacy">Privacy Policy</a>.</>
+                    : termsV2
                     ? (isBusiness
                       ? 'Next: choose Growth (14-day free trial, card required, then A$49/month unless you cancel) or Free (organic affiliates only, no paid ads). You will see the full trial terms before you start.'
                       : 'No card required to join.')

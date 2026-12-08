@@ -279,6 +279,19 @@ export default function MyBusinessPage() {
   const session = useSession();
   const user = session?.user;
   const supabase = createClientComponentClient();
+  // Brands billed through the Shopify App Store: no Stripe plan billing, and Shopify is their store platform.
+  const [shopifyBilled, setShopifyBilled] = useState(false);
+  useEffect(() => {
+    if (!user?.email) return;
+    let cancelled = false;
+    void (async () => {
+      const { data: profile } = await (supabase as any).from("business_profiles").select("id").eq("business_email", user.email as string).maybeSingle();
+      if (!profile?.id) return;
+      const { data: entitlement } = await (supabase as any).from("business_entitlements").select("billing_provider").eq("business_id", profile.id).maybeSingle();
+      if (!cancelled) setShopifyBilled(entitlement?.billing_provider === "shopify");
+    })();
+    return () => { cancelled = true; };
+  }, [user?.email, supabase]);
   useEffect(() => {
     if (!user?.email || offers.length === 0) return;
 
@@ -1224,7 +1237,7 @@ export default function MyBusinessPage() {
               </div>
 
               <div className="grid gap-3 2xl:grid-cols-2">
-                <WooCommerceConnectCard />
+                {!shopifyBilled && <WooCommerceConnectCard />}
                 <div className="rounded-2xl border border-white/[0.08] bg-black/10 p-4">
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex gap-3">
@@ -1295,7 +1308,7 @@ export default function MyBusinessPage() {
                       </span>
                       <div>
                         <h3 className="text-sm font-bold text-white">Commission billing</h3>
-                        <p className="mt-1 text-xs leading-5 text-slate-400">Save a payment method for tracked affiliate commissions. This is separate from your Growth subscription.</p>
+                        <p className="mt-1 text-xs leading-5 text-slate-400">{shopifyBilled ? "Save a payment method to fund affiliate commissions when you approve payouts. This is separate from your Shopify plan billing, and Nettmark adds no payout fee for Shopify-billed brands." : "Save a payment method for tracked affiliate commissions. This is separate from your Growth subscription."}</p>
                       </div>
                     </div>
                     <span className={`rounded-full border px-2.5 py-1 text-[10px] font-bold ${billingReady ? "border-emerald-400/35 bg-emerald-500/10 text-emerald-200" : "border-[#00C2CB]/25 bg-[#00C2CB]/10 text-[#7ff5fb]"}`}>
