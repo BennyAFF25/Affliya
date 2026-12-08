@@ -178,6 +178,23 @@ export async function uninstallShopifyBilling(admin: SupabaseClient, shop: strin
   if (syncError) throw new Error('database');
 }
 
+/**
+ * shop/redact: delete the shop's Shopify billing row (shop domain + subscription id).
+ * Trial evidence is carried onto the entitlement first, so a redacted shop cannot
+ * restart a free trial through either billing provider.
+ */
+export async function redactShopifyBilling(admin: SupabaseClient, shop: string) {
+  const { data: rows, error } = await admin.from('shopify_app_subscriptions').select('business_id,trial_used,trial_started_at').eq('shop_domain', shop);
+  if (error) throw new Error('database');
+  for (const row of (rows || []) as Array<{ business_id: string; trial_used: boolean | null; trial_started_at: string | null }>) {
+    if (!row.trial_used && !row.trial_started_at) continue;
+    const { error: trialError } = await admin.from('business_entitlements').update({ growth_trial_used: true }).eq('business_id', row.business_id);
+    if (trialError) throw new Error('database');
+  }
+  const { error: deleteError } = await admin.from('shopify_app_subscriptions').delete().eq('shop_domain', shop);
+  if (deleteError) throw new Error('database');
+}
+
 export async function stripeBillingEligible(admin: SupabaseClient, businessId: string, provider: string | undefined) {
   if (provider !== 'shopify') return true;
   const [row, stores] = await Promise.all([

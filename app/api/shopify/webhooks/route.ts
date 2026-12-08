@@ -1,4 +1,4 @@
-import { confirmShopifyBilling, uninstallShopifyBilling } from '../../../../lib/shopify/billing';
+import { confirmShopifyBilling, redactShopifyBilling, uninstallShopifyBilling } from '../../../../lib/shopify/billing';
 import { NextRequest, NextResponse } from "next/server";
 import { env, validShop, verifyWebhookHmac } from "../../../../lib/shopify/security";
 import { clearedTokens } from "../../../../lib/shopify/tokens";
@@ -49,6 +49,7 @@ export async function POST(req: NextRequest) {
         if (pendingError) throw new Error("database");
         const { error: purgeError } = await admin.from("shopify_order_conversions").delete().eq("shop_domain", domain);
         if (purgeError) throw new Error("database");
+        await redactShopifyBilling(admin, domain);
         const { error } = await admin.from("shopify_stores").delete().eq("shop_domain", domain);
         if (error) throw new Error("database");
       },
