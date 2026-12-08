@@ -70,7 +70,7 @@ export default function PricingPage() {
               <strong className="text-white">Refunds:</strong> {REFUND_SUMMARY} <Link href="/legal/privacy/terms-of-service#subscriptions-refunds" className="font-semibold text-[#63e8ee] underline">Full terms</Link>
             </p>
           )}
-          <p className="mt-3 text-center text-xs text-slate-400">You choose the commission on verified sales. Nettmark also charges 2.2% on wallet top-ups and business payouts; Stripe processing fees may apply.</p>
+          <p className="mt-3 text-center text-xs text-slate-400">You choose the commission on verified sales. Nettmark also charges 2.2% on wallet top-ups and business payouts; Stripe processing fees may apply. Brands on a plan billed through the Shopify App Store pay no Nettmark fee on business payouts.</p>
         </section>
         <section className="mx-auto mt-4 max-w-[720px] rounded-[22px] border border-white/[0.09] bg-[#151718] p-5 sm:p-6" aria-labelledby="free-heading">
           <div className="flex items-start justify-between gap-3">
