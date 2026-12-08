@@ -308,7 +308,9 @@ function CreateAccountInner() {
 
             <p className="mt-6 max-w-lg text-[17px] leading-8 text-white/50">
               {isBusiness
-                ? 'Create your account, start The 14-Day Affiliate-Funded Launch with a card, then publish your offer. Growth is A$49/month afterward; cancel anytime.'
+                ? shopifyInstall
+                ? 'Create your account and we finish connecting your Shopify store. Start free, or try Growth with a 14-day trial billed through Shopify (A$49/month afterward); cancel anytime.'
+                : 'Create your account, start The 14-Day Affiliate-Funded Launch with a card, then publish your offer. Growth is A$49/month afterward; cancel anytime.'
                 : 'Create your account, browse available offers and start building campaigns around the products you want to promote.'}
             </p>
 
@@ -363,7 +365,7 @@ function CreateAccountInner() {
                   </h2>
                   <p className="mt-3 max-w-md text-sm leading-6 text-white/45">
                     {isBusiness
-                      ? 'Next: choose The 14-Day Affiliate-Funded Launch, then set up your first offer.'
+                      ? (shopifyInstall ? 'Next: we connect your Shopify store, then you choose your plan.' : 'Next: choose The 14-Day Affiliate-Funded Launch, then set up your first offer.')
                       : 'Choose a brand and prepare your first promotion. You can add your public name and payout details later.'}
                   </p>
                 </div>

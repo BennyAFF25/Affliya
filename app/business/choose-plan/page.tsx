@@ -47,6 +47,9 @@ export default function ChooseBusinessPlanPage() {
     setError(null);
     void (async () => {
       try {
+        // A pending Shopify install is attached to this account before any plan screen (never show the Stripe card plan first).
+        const gate = await fetch("/api/business-subscription/plan-step-status", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+        if (gate?.shopifyPending === true) { window.location.replace("/business/shopify/complete"); return; }
         const response = await fetch("/api/business-subscription/trial-eligibility", { cache: "no-store" });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || "Could not load Growth details.");

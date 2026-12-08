@@ -8,7 +8,8 @@ export async function businessLoginDestination(returnTo: string | null = null) {
   if (pendingShopify && pendingShopify.split("?")[0] === SHOPIFY_COMPLETE_PATH) return SHOPIFY_COMPLETE_PATH;
   const response = await fetch("/api/business-subscription/plan-step-status", { cache: "no-store" });
   if (!response.ok) throw new Error("Could not verify your plan choice. Please try again.");
-  const { required, onboardingCompleted } = await response.json();
+  const { required, onboardingCompleted, shopifyPending } = await response.json();
+  if (shopifyPending === true) return SHOPIFY_COMPLETE_PATH;
   const next = safeBusinessReturnTo(returnTo);
   const suffix = next ? `?next=${encodeURIComponent(next)}` : "";
   if (required) return `/business/choose-plan${suffix}`;
