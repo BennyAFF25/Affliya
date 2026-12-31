@@ -3,7 +3,7 @@ import { cookies } from "next/headers";
 import { createRouteHandlerClient } from "@supabase/auth-helpers-nextjs";
 import { isOwnerPreview } from "../../../utils/tracking/ownerPreview";
 import { isUuid } from "../../../utils/tracking/campaignIdentity";
-import { isLikelyAutomatedVisit } from "../../../utils/tracking/visitMetrics";
+import { isLikelyAutomatedVisit, isPreviewHeadlessLandingVisit } from "../../../utils/tracking/visitMetrics";
 // app/go/[ref]/route.ts
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
@@ -320,7 +320,12 @@ export async function GET(request: NextRequest, context: any) {
   const automated = isLikelyAutomatedVisit(userAgent) || request.headers.get("purpose") === "prefetch" || request.headers.get("sec-purpose")?.includes("prefetch");
   // Shopify stores have no Nettmark tracker script, and the Shopify pixel only sends purchases, so a /go
   // redirect to a connected Shopify store is recorded as an unverified landing visit for the campaign.
-  if (!automated && offerId && (canonicalCampaignId || campaignId)) {
+  const countShopifyLandingVisit = !automated || (
+    isPreviewHeadlessLandingVisit(userAgent) &&
+    request.headers.get("purpose") !== "prefetch" &&
+    !request.headers.get("sec-purpose")?.includes("prefetch")
+  );
+  if (countShopifyLandingVisit && offerId && (canonicalCampaignId || campaignId)) {
     try {
       const { data: offerOwner } = await supabaseAdmin.from("offers").select("business_email").eq("id", offerId).maybeSingle();
       const ownerEmail = String(offerOwner?.business_email || "").trim();
