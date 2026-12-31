@@ -61,6 +61,7 @@ export default function BusinessSettingsPage() {
   const [loadingSubscription, setLoadingSubscription] = useState(true);
   const [managingSubscription, setManagingSubscription] = useState(false);
   const [shopifyBilled, setShopifyBilled] = useState(false);
+  const [billingProviderError, setBillingProviderError] = useState(false);
   const [subscription, setSubscription] = useState<SubscriptionState>({
     status: null,
     currentPeriodEnd: null,
@@ -102,6 +103,7 @@ export default function BusinessSettingsPage() {
           .eq("business_id", resolvedBusinessId)
           .maybeSingle();
 
+        setBillingProviderError(Boolean(entitlementError));
         if (!entitlementError && entitlementData) {
           const row = entitlementData as any;
           setShopifyBilled(row.billing_provider === "shopify");
@@ -444,7 +446,11 @@ export default function BusinessSettingsPage() {
                   Subscription & billing
                 </h2>
                 <p className="text-xs text-[var(--muted-foreground)]">
-                  {shopifyBilled
+                  {loadingSubscription
+                    ? "Loading billing details…"
+                    : billingProviderError
+                      ? "Billing details are temporarily unavailable. Reload the page to try again."
+                    : shopifyBilled
                     ? "Your Nettmark plan is billed and managed through Shopify. Charges appear on your Shopify invoice, and you can review or cancel the subscription in your Shopify admin under Settings, then Billing."
                     : "Manage the A$49/month Nettmark Business subscription, invoices, payment method, and cancellation from the Stripe billing portal."}
                 </p>
@@ -496,7 +502,7 @@ export default function BusinessSettingsPage() {
             </div>
 
             <div className="mt-4 flex flex-wrap gap-3">
-              {shopifyBilled ? (
+              {loadingSubscription || billingProviderError ? null : shopifyBilled ? (
                 <a
                   href="/business/choose-plan"
                   className="inline-flex items-center rounded-full bg-[var(--primary)] px-4 py-2 text-xs font-medium text-[var(--primary-foreground)] hover:brightness-110"
