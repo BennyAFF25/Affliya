@@ -1,5 +1,6 @@
 {
   "crons": [
+    { "path": "/api/cron/offer-distribution", "schedule": "*/15 * * * *" },
     {
       "path": "/api/cron/ledger-drift",
       "schedule": "0 * * * *"

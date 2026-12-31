@@ -47,7 +47,7 @@ function AffiliateOnboarding() {
     setError("");
     void (async () => {
       try {
-        const response = await fetch("/api/onboarding/affiliate-offers", { cache: "no-store", signal: controller.signal });
+        const response = await fetch("/api/onboarding/affiliate-offers" + (requestedOfferId ? "?offerId=" + encodeURIComponent(requestedOfferId) : ""), { cache: "no-store", signal: controller.signal });
         if (response.status === 401) {
           const intent = entryIntent.current;
           const query = new URLSearchParams({ role: "affiliate" });
@@ -73,7 +73,7 @@ function AffiliateOnboarding() {
       } finally { if (!controller.signal.aborted) setLoading(false); }
     })();
     return () => controller.abort();
-  }, [reload, router]);
+  }, [reload, router, requestedOfferId]);
 
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();

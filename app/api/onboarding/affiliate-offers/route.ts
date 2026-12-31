@@ -1,6 +1,6 @@
 import { computeOfferMetaReady, type MetaConnectionRow } from "@/../utils/offerMetaReadiness";
 import { NextResponse } from "next/server";
-import { onboardingBrandKey } from "@/../utils/affiliate/onboarding";
+import { UUID, onboardingBrandKey } from "@/../utils/affiliate/onboarding";
 import { cookies } from "next/headers";
 import { createRouteHandlerClient } from "@supabase/auth-helpers-nextjs";
 import supabaseAdmin from "@/../utils/supabase/server-client";
@@ -13,7 +13,8 @@ import { termsAcceptanceCurrent, termsProfileColumns } from "@/../utils/legal/ve
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(req: Request) {
+  const requested = new URL(req.url).searchParams.get("offerId") || "";
   const supabase = createRouteHandlerClient({ cookies });
   const { data: { user }, error: authError } = await supabase.auth.getUser();
   if (authError || !user?.email) return NextResponse.json({ error: "Please sign in to continue." }, { status: 401 });
@@ -27,14 +28,19 @@ export async function GET() {
   ]);
   if (offerResult.error || requestResult.error) return NextResponse.json({ error: "Could not load marketplace offers. Please try again." }, { status: 503 });
   const requests = new Map<string, string>((requestResult.data || []).map(row => [String(row.offer_id), String(row.status).toLowerCase()]));
-  const visibleRows = ((offerResult.data || []) as Record<string, unknown>[]).filter(row => visibleOnboardingOffer(row, requests.get(String(row.id))));
+  const candidates = (offerResult.data || []) as Record<string, unknown>[];
+  if (UUID.test(requested) && !candidates.some(row => row.id === requested)) {
+    const extra = await supabase.from("offers").select("*").eq("id",requested).is("archived_at",null).maybeSingle();
+    if (extra.data) candidates.push(extra.data);
+  }
+  const visibleRows = candidates.filter(row => visibleOnboardingOffer(row, requests.get(String(row.id))));
   // A brand that re-created the same offer shows once: prefer one the affiliate
   // already requested, else the newest (rows arrive newest first).
   const byBrandTitle = new Map<string, Record<string, unknown>>();
   for (const row of visibleRows) {
     const key = onboardingBrandKey(row);
     const existing = byBrandTitle.get(key);
-    if (!existing || (!requests.get(String(existing.id)) && requests.get(String(row.id)))) byBrandTitle.set(key, row);
+    if (row.id === requested || !existing || (existing.id !== requested && !requests.get(String(existing.id)) && requests.get(String(row.id)))) byBrandTitle.set(key, row);
   }
   const keep = new Set(byBrandTitle.values());
   const rows = visibleRows.filter(row => keep.has(row));

@@ -110,6 +110,18 @@ export async function POST(_req: Request, context: { params: Promise<{ offerId: 
 
     const affiliateEmail = user.email;
     // Participation is durable. Notification latency must not block the first proposal.
+    if (participation.created && process.env.NEXT_PUBLIC_OFFER_DISTRIBUTION === "1") {
+      const [sourceOffer, visit] = (await cookies()).get("nm_offer_ref")?.value.split(".") ?? [];
+      const affiliateId = user.id;
+      if (sourceOffer === offerId && visit && UUID.test(visit)) after(async () => {
+        const {data} = await supabaseAdmin.from("offer_referrals")
+          .select("id,offer_deliveries!inner(offer_id)").eq("id",visit)
+          .eq("offer_deliveries.offer_id",offerId).maybeSingle();
+        if (data) await supabaseAdmin.from("offer_referrals")
+          .update({joined_at:new Date().toISOString(),affiliate_id:affiliateId})
+          .eq("id",visit).is("joined_at",null);
+      });
+    }
     if (participation.created) after(async () => {
       try {
         const affiliateName = await getAffiliateUsername(supabaseAdmin as any, {
