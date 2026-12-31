@@ -21,8 +21,9 @@ export function isLikelyAutomatedVisit(userAgent: string | null | undefined): bo
 
 // Staging previews count headless Chrome navigations as unverified Shopify landing visits,
 // so end-to-end QA can exercise this metric. Crawlers and production filtering are unchanged.
-export function isPreviewHeadlessLandingVisit(userAgent: string, environment: string | undefined = process.env.VERCEL_ENV): boolean {
-  return environment === "preview" && /headlesschrome/i.test(userAgent) &&
+export function isPreviewHeadlessLandingVisit(userAgent: string): boolean {
+  return process.env.VERCEL_ENV === "preview" &&
+    /headlesschrome/i.test(userAgent) &&
     !isLikelyAutomatedVisit(userAgent.replace(/headlesschrome/ig, "Chrome"));
 }
 
