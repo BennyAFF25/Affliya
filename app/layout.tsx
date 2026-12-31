@@ -1,4 +1,5 @@
 import PasswordUpdatedNotice from '../components/PasswordUpdatedNotice';
+import ShopifyErrorNotice from '../components/ShopifyErrorNotice';
 import SupportWidget from '../components/SupportWidget';
 import TrybePixel from "../components/marketing/TrybePixel";
 import ChatbaseIdentity from "../components/ChatbaseIdentity";
@@ -170,6 +171,7 @@ fbq('track', 'PageView');
             </noscript>
             </>}
             <PasswordUpdatedNotice />
+            <ShopifyErrorNotice />
             <SupportWidget />
             <ChatbaseIdentity />
             <Script

@@ -1,3 +1,4 @@
+import { setShopifyErrorFlash } from '../../../../lib/shopify/error-flash';
 import { claimShopifyBilling } from '../../../../lib/shopify/billing';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireBusiness, webhookBaseUrl, BUSINESS_PAGE, errorReason } from '../../../../lib/shopify/server';
@@ -28,10 +29,13 @@ export async function GET(req: NextRequest) {
     }
     destination.searchParams.set('shopify_error', errorReason(error));
     if (error instanceof Error && (error.message === 'forbidden' || error.message === 'business_profile_required')) {
-      return NextResponse.redirect(destination);
+      const errorResponse = NextResponse.redirect(destination);
+      setShopifyErrorFlash(errorResponse, destination, req.nextUrl.protocol === "https:");
+      return errorResponse;
     }
   }
   const response = NextResponse.redirect(destination);
+  setShopifyErrorFlash(response, destination, req.nextUrl.protocol === "https:");
   if (clearPending) response.cookies.set(PENDING_COOKIE, '', { ...pendingCookieOptions, maxAge: 0 });
   return response;
 }

@@ -1,3 +1,4 @@
+import { setShopifyErrorFlash } from '../../../../lib/shopify/error-flash';
 import { NextRequest, NextResponse } from "next/server";
 import { env, normalizeShop, nonce, signState, stateSecret, requiredScopes, verifyOAuthHmac } from "../../../../lib/shopify/security";
 import { BUSINESS_PAGE, NONCE_COOKIE, nonceCookieOptions, optionalBusiness, errorReason } from "../../../../lib/shopify/server";
@@ -35,6 +36,7 @@ export async function GET(req: NextRequest) {
     const response = reason === "invalid_hmac"
       ? NextResponse.json({ error: reason }, { status: 401 }) : NextResponse.redirect(url);
     response.cookies.set(NONCE_COOKIE, "", { ...nonceCookieOptions, maxAge: 0 });
+    if (reason !== "invalid_hmac") setShopifyErrorFlash(response, url, req.nextUrl.protocol === "https:");
     return response;
   }
 }

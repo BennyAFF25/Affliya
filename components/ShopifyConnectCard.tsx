@@ -30,8 +30,8 @@ export default function ShopifyConnectCard({ onTrackingChange }: { onTrackingCha
   }
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    if (params.has("shopify_error")) setMessage(connectionErrors[params.get("shopify_error") || ""] || "Could not connect Shopify. Please try again.");
-    else if (params.get("shopify") === "connected") setMessage("Shopify store connected.");
+    // Connection errors are displayed by the persistent global ShopifyErrorNotice.
+    if (params.get("shopify") === "connected" && !params.has("shopify_error")) setMessage("Shopify store connected.");
     const search = stripShopifyParams(window.location.search);
     if (search !== null) {
       router.replace(`${window.location.pathname}${search}${window.location.hash}`, { scroll: false });

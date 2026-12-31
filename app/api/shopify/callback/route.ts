@@ -1,3 +1,4 @@
+import { setShopifyErrorFlash } from '../../../../lib/shopify/error-flash';
 import { claimShopifyBilling } from '../../../../lib/shopify/billing';
 import { NextRequest, NextResponse } from "next/server";
 import { env, requiredScopes, validShop, verifyOAuthHmac, verifyState, stateSecret } from "../../../../lib/shopify/security";
@@ -38,6 +39,7 @@ export async function GET(req: NextRequest) {
     destination.searchParams.set("shopify_error", errorReason(error));
   }
   const response = NextResponse.redirect(destination);
+  setShopifyErrorFlash(response, destination, req.nextUrl.protocol === "https:");
   response.cookies.set(NONCE_COOKIE, "", { ...nonceCookieOptions, maxAge: 0 });
   response.cookies.set(PENDING_COOKIE, pending || "", { ...pendingCookieOptions, maxAge: pending ? pendingCookieOptions.maxAge : 0 });
   return response;
