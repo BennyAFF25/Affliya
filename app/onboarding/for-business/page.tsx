@@ -61,6 +61,9 @@ export default function BusinessOnboardingPage() {
   const [currency, setCurrency] = useState("AUD");
   const newBusinessPlanFirst = session?.user?.user_metadata?.business_plan_first_v2 === true;
   const [planChecked, setPlanChecked] = useState(false);
+  // Until we know whether this brand already published an offer, don't paint the wizard intro or a
+  // "Draft restored" note: after publishing, a reload/remount briefly showed both before "Your offer is live".
+  const [resumeChecked, setResumeChecked] = useState(false);
   const [participationMode, setParticipationMode] = useState<
     "open" | "approval_required" | "private"
   >("open");
@@ -128,9 +131,12 @@ export default function BusinessOnboardingPage() {
         setHasPlan(hasBusinessPlan(entitlement));
         setStep(5);
       } catch { /* Fail open to the wizard. */ }
+      finally { if (active) setResumeChecked(true); }
     })();
     return () => { active = false; };
   }, [session?.user?.email, draftKey, planChecked]);
+  // Signed out or no draft key: nothing to resume.
+  useEffect(() => { if (!isLoading && !session?.user?.id) setResumeChecked(true); }, [isLoading, session?.user?.id]);
 
   const dismissOnboarding = () => {
     try { if (session?.user?.id) sessionStorage.setItem(businessOfferOnboardingSessionKey(session.user.id), "1"); } catch { /* Navigation remains available without storage. */ }
@@ -374,6 +380,7 @@ export default function BusinessOnboardingPage() {
     }
   };
 
+  if (!resumeChecked && step < 5) return <main className="min-h-screen bg-[#0f0f0f] p-8 text-slate-300" role="status">Loading your offer setup… <a href="/logout" className="ml-4 underline">Sign out</a></main>;
   if (newBusinessPlanFirst && !planChecked) return <main className="min-h-screen bg-[#0f0f0f] p-8 text-slate-300" role="status">Checking your plan choice… <a href="/logout" className="ml-4 underline">Sign out</a></main>;
 
   const inputClass =

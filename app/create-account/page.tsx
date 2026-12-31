@@ -165,6 +165,7 @@ function CreateAccountInner() {
               to: trimmedEmail,
               businessEmail: trimmedEmail,
               businessName: trimmedUsername,
+              shopifyInstall,
             })
           );
         }

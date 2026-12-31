@@ -84,12 +84,45 @@ export async function billingRow(admin: SupabaseClient, businessId: string) {
   if (result.error) throw new Error('database');
   return result.data;
 }
+/**
+ * shopify_app_subscriptions.shop_domain is unique. When a shop uninstalls, its billing row stays
+ * with the previous Nettmark business (until shop/redact, 48h later). If the shop is then installed
+ * by a different business, the claim insert for the new business violated that unique constraint and
+ * surfaced as a generic database error, leaving the new brand on Stripe billing.
+ * After an uninstall the previous owner no longer has the shop connected, so move its billing row
+ * (keeping trial evidence, so the shop cannot restart a free trial) to the business that now owns
+ * the connected shop. If another business still has the shop connected, refuse with a clear error.
+ */
+export async function releaseShopBillingFromPreviousOwner(admin: SupabaseClient, businessId: string, shop: string) {
+  const { data: previous, error } = await admin.from('shopify_app_subscriptions').select('business_id,status').eq('shop_domain', shop).maybeSingle();
+  if (error) throw new Error('database');
+  if (!previous || previous.business_id === businessId) return;
+  const { data: connected, error: storeError } = await admin.from('shopify_stores').select('business_id').eq('shop_domain', shop).eq('status', 'connected').maybeSingle();
+  if (storeError) throw new Error('database');
+  if (!connected || connected.business_id !== businessId) throw new Error('shop_already_connected');
+  const own = await billingRow(admin, businessId);
+  if (own && own.shop_domain !== shop) throw new Error('shop_already_connected');
+  // The app was uninstalled for the previous owner, so any Shopify charge it held is gone.
+  const { data: moved, error: moveError } = await admin.from('shopify_app_subscriptions')
+    .update({ business_id: businessId, shopify_plan: 'free', status: 'CANCELLED', shopify_app_subscription_id: null,
+      confirmation_url: null, current_period_end: null, mutation_pending: false, updated_at: new Date().toISOString() })
+    .eq('shop_domain', shop).eq('business_id', previous.business_id).select('business_id').maybeSingle();
+  if (moveError) throw new Error(moveError.code === '23505' ? 'shop_already_connected' : 'database');
+  if (!moved) throw new Error('shop_already_connected');
+  console.info('[shopify-billing] moved shop billing record from previous owner after reinstall', { shop });
+}
+
 export async function claimShopifyBilling(admin: SupabaseClient, businessId: string, shop: string, appStoreFirst: boolean) {
   const { data: entitlement, error } = await admin.from('business_entitlements').select('*').eq('business_id', businessId).maybeSingle();
   if (error || !entitlement) throw new Error('database');
   if (resolveBillingRoute(entitlement, appStoreFirst) !== 'shopify') return false;
+  await releaseShopBillingFromPreviousOwner(admin, businessId, shop);
   const result = await admin.rpc('claim_shopify_billing', { p_business: businessId, p_shop: shop });
-  if (result.error) throw new Error('database');
+  if (result.error) {
+    // Database messages carry no secrets; log them so a failed claim is diagnosable from runtime logs.
+    console.error('[shopify-billing] claim_shopify_billing failed', { shop, code: result.error.code ?? null, message: result.error.message ?? null });
+    throw new Error('database');
+  }
   return result.data === true;
 }
 export async function ownedBilling(admin: SupabaseClient, businessId: string) {
