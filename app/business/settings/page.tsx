@@ -6,6 +6,7 @@ import { useUser } from "@supabase/auth-helpers-react";
 import { Sparkles } from "lucide-react";
 import { supabase } from "utils/supabase/pages-client";
 import toast from "react-hot-toast";
+import { formatSubscriptionStatus } from "utils/subscriptionStatusLabel";
 
 type SubscriptionState = {
   status: string | null;
@@ -15,21 +16,6 @@ type SubscriptionState = {
   isGrandfathered: boolean;
   subscriptionRequired: boolean;
 };
-
-function formatSubscriptionStatus(status: string | null) {
-  const normalized = String(status || "").toLowerCase();
-
-  if (!normalized) return "Not started";
-  if (normalized === "grandfathered") return "Grandfathered";
-  if (normalized === "trialing" || normalized === "subscription_trialing") return "Trial active";
-  if (normalized === "active" || normalized === "subscription_active") return "Active";
-  if (normalized === "past_due" || normalized === "subscription_past_due") return "Past due";
-  if (normalized === "canceled" || normalized === "cancelled" || normalized === "subscription_cancelled") return "Canceled";
-  if (normalized === "incomplete" || normalized === "subscription_incomplete") return "Incomplete";
-  if (normalized === "subscription_required") return "Subscription required";
-
-  return normalized.replace(/_/g, " ").replace(/\b\w/g, (char) => char.toUpperCase());
-}
 
 function formatSubscriptionDate(value: string | null) {
   if (!value) return null;
@@ -50,6 +36,9 @@ export default function BusinessSettingsPage() {
   const [businessId, setBusinessId] = useState<string | null>(null);
   const [businessName, setBusinessName] = useState("");
   const [billingEmail, setBillingEmail] = useState("");
+  const [billingEmailTouched, setBillingEmailTouched] = useState(false);
+  const [profileSubmitted, setProfileSubmitted] = useState(false);
+  const billingEmailInvalid = !!billingEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(billingEmail.trim());
   const [loadingProfile, setLoadingProfile] = useState(true);
   const [savingProfile, setSavingProfile] = useState(false);
 
@@ -61,6 +50,13 @@ export default function BusinessSettingsPage() {
   const [loadingSubscription, setLoadingSubscription] = useState(true);
   const [managingSubscription, setManagingSubscription] = useState(false);
   const [shopifyBilled, setShopifyBilled] = useState(false);
+  const [shopifyDisconnected, setShopifyDisconnected] = useState(false);
+  useEffect(() => {
+    let active = true;
+    setShopifyDisconnected(false);
+    if (shopifyBilled) void fetch("/api/shopify/status", { cache: "no-store" }).then(async response => { if (!response.ok) return; const data = await response.json(); if (active && Array.isArray(data.stores)) setShopifyDisconnected(!data.stores.some((store: { status: string }) => store.status === "connected")); }).catch(() => {});
+    return () => { active = false; };
+  }, [shopifyBilled]);
   const [billingProviderError, setBillingProviderError] = useState(false);
   const [subscription, setSubscription] = useState<SubscriptionState>({
     status: null,
@@ -207,7 +203,8 @@ export default function BusinessSettingsPage() {
 
   const handleSaveProfile = async (e: FormEvent) => {
     e.preventDefault();
-    if (!user?.email) return;
+    setProfileSubmitted(true);
+    if (!user?.email || billingEmailInvalid) return;
 
     setSavingProfile(true);
 
@@ -284,7 +281,7 @@ export default function BusinessSettingsPage() {
     }
   };
 
-  const subscriptionStatusLabel = formatSubscriptionStatus(subscription.status);
+  const subscriptionStatusLabel = formatSubscriptionStatus(subscription.status, shopifyBilled);
   const subscriptionDateLabel = formatSubscriptionDate(subscription.currentPeriodEnd);
   const hasPortalAccess = !subscription.isGrandfathered && (!!subscription.customerId || !!subscription.subscriptionId);
 
@@ -418,12 +415,16 @@ export default function BusinessSettingsPage() {
                     Billing email
                   </label>
                   <input
-                    type="email"
+                    type="text"
+                    inputMode="email"
+                    onBlur={() => setBillingEmailTouched(true)}
+                    aria-invalid={(billingEmailTouched || profileSubmitted) && billingEmailInvalid}
                     value={billingEmail}
                     onChange={(e) => setBillingEmail(e.target.value)}
-                    className="w-full rounded-lg border border-[var(--border)] bg-[var(--input-background)] px-3 py-2 text-sm text-[var(--foreground)] focus:outline-none focus:ring-1 focus:ring-[var(--ring)]"
+                    className={`w-full rounded-lg border bg-[var(--input-background)] px-3 py-2 text-sm text-[var(--foreground)] focus:outline-none focus:ring-1 focus:ring-[var(--ring)] ${(billingEmailTouched || profileSubmitted) && billingEmailInvalid ? "border-red-500" : "border-[var(--border)]"}`}
                     placeholder="Where invoices and receipts should be sent"
                   />
+                  {(billingEmailTouched || profileSubmitted) && billingEmailInvalid && <p role="alert" className="mt-1 text-xs text-red-500">Enter a valid billing email.</p>}
                 </div>
 
                 <button
@@ -501,6 +502,7 @@ export default function BusinessSettingsPage() {
               )}
             </div>
 
+            {!loadingSubscription && !billingProviderError && shopifyBilled && shopifyDisconnected && <p className="mt-3 text-sm">Reconnect your Shopify store to manage your plan. <a className="underline" href="/business/my-business#shopify-store-address">Reconnect Shopify</a></p>}
             <div className="mt-4 flex flex-wrap gap-3">
               {loadingSubscription || billingProviderError ? null : shopifyBilled ? (
                 <a

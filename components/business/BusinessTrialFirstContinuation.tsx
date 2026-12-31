@@ -27,12 +27,13 @@ export function growthConsentFor(terms: GrowthTermsInput): GrowthConsent {
   return { context: copy.context, summaryShown: growthTermsEvidence(copy) };
 }
 type Props = {
+  reconnectShop?: string | null;
   context: BusinessContinuationContext; busy: "free" | "growth" | null; error: string | null;
   onGrowth: (consent?: GrowthConsent) => void; onFree: () => void; onRetry: () => void; selectedPlan?: "free" | "growth";
 };
 const focus = "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#00C2CB]";
 
-export default function BusinessTrialFirstContinuation({ context, busy, error, onGrowth, onFree, onRetry, selectedPlan = "growth" }: Props) {
+export default function BusinessTrialFirstContinuation({ context, busy, error, reconnectShop, onGrowth, onFree, onRetry, selectedPlan = "growth" }: Props) {
   const termsV2 = termsV2Enabled();
   const [termsChecked, setTermsChecked] = useState(false);
   const terms = termsV2 ? growthTermsInput(context, true) : null;
@@ -106,7 +107,7 @@ export default function BusinessTrialFirstContinuation({ context, busy, error, o
           <p className="mt-4 text-xs leading-5 text-amber-200" role="status">{context.billingError || "Growth checkout is temporarily unavailable. Free remains available."}</p>
         )}
         {context.billingError && <button type="button" onClick={onRetry} className={`mt-3 text-xs text-[#63e8ee] underline ${focus}`}>Retry Growth details</button>}
-        {error && <p className="mt-4 text-sm text-red-300" role="alert">{error}</p>}
+        {error && <p className="mt-4 text-sm text-red-300" role="alert">{error} {reconnectShop && <a className="underline" href={`/api/shopify/install?origin=nettmark&shop=${encodeURIComponent(reconnectShop)}`}>Reconnect</a>}</p>}
       </div>
     </main>
   );

@@ -64,8 +64,8 @@ async function run() {
     await button(render(), 'Retry tracking').props.onClick();
     const expired = render();
     assert.equal(refreshes, 3, 'expired Shopify credentials refresh readiness');
-    assert.ok(elements(expired).some(node => node.type === 'a' && node.props.children === 'Connect Shopify store'));
-    assert.ok(!elements(expired).some(node => node.type === 'input'));
+    assert.ok(elements(expired).some(node => node.type === 'button' && node.props.children === 'Connect Shopify store'));
+    assert.ok(elements(expired).some(node => node.type === 'input'));
     assert.match(JSON.stringify(expired), /reconnect Shopify to renew access/);
   } finally { globalThis.fetch = originalFetch; loader._load = originalLoad; }
   console.log('Shopify disconnect confirmation tests passed');

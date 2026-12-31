@@ -25,7 +25,7 @@ async function getToken(admin: SupabaseClient, shop: string, businessId: string,
     .eq('shop_domain', shop).eq('business_id', businessId).maybeSingle();
   if (error) throw new Error('database');
   if (!store || store.status !== 'connected' || !store.access_token_encrypted) throw new Error('reauth_required');
-  const guarded = () => admin.from('shopify_stores').update({ ...clearedTokens, status: 'disconnected', pixel_status: 'inactive', updated_at: new Date().toISOString() })
+  const guarded = () => admin.from('shopify_stores').update({ ...clearedTokens, scopes: [], status: 'disconnected', pixel_status: 'inactive', pixel_error: null, updated_at: new Date().toISOString() })
     .eq('id', store.id).eq('business_id', businessId).eq('status', 'connected').eq('installed_at', store.installed_at).eq('access_token_encrypted', store.access_token_encrypted);
   if (!store.refresh_token_encrypted || !store.access_token_expires_at || !store.refresh_token_expires_at || Date.parse(store.refresh_token_expires_at) <= Date.now()) {
     const { data: cleared, error } = await guarded().select('id').maybeSingle();

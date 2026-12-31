@@ -11,7 +11,12 @@ export function signOutSession(client: Pick<SupabaseClient, 'auth'>): Promise<Si
     try {
       const response = await client.auth.signOut();
       if (response.error) client.auth.startAutoRefresh();
-      else clearAccountRoleCache();
+      else {
+        clearAccountRoleCache();
+        if (typeof document !== 'undefined') {
+          for (const name of ['shopify_error_flash', 'shopify_flow']) document.cookie = `${name}=; Path=/; SameSite=Lax; Max-Age=0`;
+        }
+      }
       return response;
     } catch (error) {
       client.auth.startAutoRefresh();

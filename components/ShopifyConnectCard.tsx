@@ -2,9 +2,11 @@
 import { Dialog, DialogPanel, DialogTitle, Description } from "@headlessui/react";
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { offerOnboardingDraftKey, readOfferOnboardingDraft } from "../utils/offerOnboardingDraft";
+import { normalizeShopInput } from "../lib/shopify/shop-domain";
 import { stripShopifyParams } from "../lib/shopify/callback-params";
 
-type Store = { id: string; shop_domain: string; status: string; pixel_status?: string; pixel_error?: string | null };
+type Store = { pixel_id?: string | null; scopes?: string[] | null; id: string; shop_domain: string; status: string; pixel_status?: string; pixel_error?: string | null };
 const connectionErrors: Record<string, string> = {
   unauthorized: "Please sign in as a business and try again.",
   forbidden: "Please sign in as a business and try again.",
@@ -22,11 +24,24 @@ export default function ShopifyConnectCard({ onTrackingChange }: { onTrackingCha
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [shop, setShop] = useState("");
+  const [touched, setTouched] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
+  let normalized = "";
+  try { normalized = normalizeShopInput(shop); } catch { /* Show validation only after interaction. */ }
   async function load() {
     const response = await fetch("/api/shopify/status", { cache: "no-store" });
     if (!response.ok) throw new Error("Could not load Shopify connection. Please try again.");
     const data = await response.json();
     setStores(data.stores);
+    let draftWebsite = "";
+    try { draftWebsite = readOfferOnboardingDraft(localStorage.getItem(offerOnboardingDraftKey(data.userId)))?.websiteUrl || ""; } catch { /* Storage may be unavailable. */ }
+    const expired = (data.stores || []).find((store: Store) => store.status === "disconnected" && ((Array.isArray(store.scopes) && store.scopes.length === 0) || store.pixel_id != null));
+    const candidates = [expired?.shop_domain, ...(data.websites || []), draftWebsite, ...(data.stores || []).map((store: Store) => store.shop_domain)];
+    for (const candidate of candidates) {
+      if (typeof candidate !== "string" || !/[./]/.test(candidate)) continue;
+      try { const domain = normalizeShopInput(candidate); setShop(current => current || domain); break; } catch { /* Try the next prefill. */ }
+    }
   }
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -38,6 +53,13 @@ export default function ShopifyConnectCard({ onTrackingChange }: { onTrackingCha
     }
     load().catch(error => setMessage(error.message)).finally(() => setLoading(false));
   }, [router]);
+  useEffect(() => {
+    if (loading) return;
+    const focus = () => { if (window.location.hash === "#shopify-store-address") document.getElementById("shopify-store-address")?.focus(); };
+    focus();
+    window.addEventListener("hashchange", focus);
+    return () => window.removeEventListener("hashchange", focus);
+  }, [loading]);
   async function disconnect(id: string) {
     setBusy(true);
     try {
@@ -68,6 +90,7 @@ export default function ShopifyConnectCard({ onTrackingChange }: { onTrackingCha
     } catch (error) { setMessage(error instanceof Error ? error.message : "Could not turn on tracking."); }
     finally { setBusy(false); }
   }
+  const expired = stores.find(store => store.status === "disconnected" && ((Array.isArray(store.scopes) && store.scopes.length === 0) || store.pixel_id != null));
   const connected = stores.filter(store => store.status === "connected");
   return (
     <section className="rounded-2xl border border-white/[0.08] bg-black/10 p-4" aria-label="Shopify connection">
@@ -84,7 +107,14 @@ export default function ShopifyConnectCard({ onTrackingChange }: { onTrackingCha
           <button type="button" className={buttonClass} disabled={busy} onClick={() => setDisconnectStore(store)}>Disconnect</button>
         </div>
       )) : (
-        <a href="/api/shopify/install" className={buttonClass}>Connect Shopify store</a>
+        <form noValidate onSubmit={event => { event.preventDefault(); setSubmitted(true); if (normalized) window.location.assign(`/api/shopify/install?origin=nettmark&shop=${encodeURIComponent(normalized)}`); }}>
+          {expired && <p className="mt-3 text-sm text-amber-200">{expired.shop_domain} was disconnected because its Shopify connection expired.</p>}
+          <label htmlFor="shopify-store-address" className="mt-3 block text-xs text-slate-300">Shopify store address</label>
+          <input id="shopify-store-address" type="text" value={shop} onChange={event => setShop(event.target.value)} onBlur={() => setTouched(true)} aria-invalid={(touched || submitted) && !normalized} className={`mt-2 min-h-10 w-full rounded-xl border bg-black/20 px-3 text-sm text-white ${(touched || submitted) && !normalized ? "border-red-500" : "border-white/10"}`} placeholder="mystore.myshopify.com" />
+          <p className="mt-1 text-xs text-slate-400">If your store uses a custom domain, enter its .myshopify.com address.</p>
+          {(touched || submitted) && !normalized && <p role="alert" className="mt-1 text-xs text-red-400">Enter a valid Shopify store address.</p>}
+          <button type="submit" className={buttonClass}>Connect Shopify store</button>
+        </form>
       )}
       <Dialog open={!!disconnectStore} onClose={() => { if (!busy) setDisconnectStore(null); }} className="relative z-50">
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm" aria-hidden="true" />

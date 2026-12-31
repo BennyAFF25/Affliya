@@ -47,6 +47,9 @@ async function main() {
   assert.equal(normalizeShop(" MyStore "), "mystore.myshopify.com");
   assert.equal(normalizeShop("https://MyStore.myshopify.com/"), "mystore.myshopify.com");
   assert.throws(() => normalizeShop("foo.myshopify.com/path"));
+  assert.equal(normalizeShop("https://admin.shopify.com/store/Mystore/settings"), "mystore.myshopify.com");
+  assert.equal(normalizeShop("https://mystore.myshopify.com/admin/orders"), "mystore.myshopify.com");
+  for (const input of ["https://admin.shopify.com.evil.test/store/foo", "https://foo.myshopify.com.evil.test/admin", "https://foo.myshopify.com@evil.test/admin", "example.com"]) assert.throws(() => normalizeShop(input));
   assert.throws(() => normalizeShop(""));
 
   const now = Date.now();
@@ -196,6 +199,9 @@ async function testRoutes(secret: string) {
   let failDb = false;
   let rows: Row[] = [];
   let pendingRows: Row[] = [];
+  let eventRows: Row[] = [];
+  const callbacks: Array<() => Promise<void>> = [];
+  const flush = async () => { while (callbacks.length) await callbacks.shift()!(); };
   let refreshMode = "ok";
   let refreshCalls = 0;
   let beforeTokenSave: (() => void) | null = null;
@@ -215,7 +221,7 @@ async function testRoutes(secret: string) {
       return { data: true, error: null };
     },
     from(table: string) {
-      let matched = table === "business_entitlements" ? [{ business_id: owner, billing_provider: shopifyReinstall ? "shopify" : "stripe", billing_status: shopifyReinstall ? "subscription_cancelled" : "free", stripe_subscription_id: appStoreFreshBusiness ? null : "mock-existing-subscription" }] as Row[] : table === "profiles" ? [{ id: user?.id, role }] as Row[] : table === "business_profiles" ? [{ id: owner, business_email: user?.email }] as Row[] : table === "shopify_pending_installs" ? pendingRows : table === "shopify_stores" ? rows : [];
+      let matched = table === "business_entitlements" ? [{ business_id: owner, billing_provider: shopifyReinstall ? "shopify" : "stripe", billing_status: shopifyReinstall ? "subscription_cancelled" : "free", stripe_subscription_id: appStoreFreshBusiness ? null : "mock-existing-subscription" }] as Row[] : table === "profiles" ? [{ id: user?.id, role }] as Row[] : table === "business_profiles" ? [{ id: owner, business_email: user?.email }] as Row[] : table === "shopify_pending_installs" ? pendingRows : table === "shopify_stores" ? rows : table === "shopify_webhook_events" ? eventRows : [];
       let update: Row | undefined;
       let insertion: Row | undefined;
       let deletion = false;
@@ -228,11 +234,17 @@ async function testRoutes(secret: string) {
         if (deletion) {
           if (table === "shopify_pending_installs") pendingRows = pendingRows.filter(row => !matched.includes(row));
           else if (table === "shopify_stores") rows = rows.filter(row => !matched.includes(row));
+          else if (table === "shopify_webhook_events") eventRows = eventRows.filter(row => !matched.includes(row));
         }
         const data = selection && selection !== "*" ? matched.map(row => Object.fromEntries(selection.split(",").map(key => [key, row[key]]))) : matched;
         return { data, error: null };
       };
       const query = {
+        async upsert(value: Row) { if (failDb) return { error: { code: "mock-db-error" } }; if (!eventRows.some(row => row.webhook_id === value.webhook_id)) eventRows.push({ ...value, status: "pending", attempts: 0, created_at: new Date().toISOString(), updated_at: new Date().toISOString() }); return { error: null }; },
+        in(key: string, values: unknown[]) { matched = matched.filter(row => values.includes(row[key])); return query; },
+        or() { matched = matched.filter(row => row.status === "pending" || row.status === "failed" || row.status === "processing"); return query; },
+        limit() { return query; },
+        lte(key: string, value: unknown) { matched = matched.filter(row => String(row[key]) <= String(value)); return query; },
         select(columns: string) { selection = columns; return query; },
         eq(key: string, value: unknown) { matched = matched.filter(row => row[key] === value); return query; },
         neq(key: string, value: unknown) { matched = matched.filter(row => row[key] !== value); return query; },
@@ -253,6 +265,7 @@ async function testRoutes(secret: string) {
   const originalWarn = console.warn;
   const load = createRequire(__filename);
   loader._load = function(name, parent, isMain) {
+    if (name === "next/server") return { ...(originalLoad.call(this, name, parent, isMain) as object), after: (fn: () => Promise<void>) => callbacks.push(fn) };
     if (name.includes("supabase/createServerClient")) return { createServerSupabaseClient: () => db };
     if (name === "@supabase/auth-helpers-nextjs") return { createRouteHandlerClient: () => db };
     if (name === "next/headers") return { cookies: () => ({}) };
@@ -317,14 +330,23 @@ async function testRoutes(secret: string) {
     process.env.NEXT_PUBLIC_BASE_URL = "https://www.nettmark.com";
     const { pendingId } = load("../lib/shopify/pending") as typeof import('../lib/shopify/pending');
     process.env.SHOPIFY_APP_STORE_URL = "https://apps.shopify.com/mock-listing";
-    const listing = await install.GET(new NextRequest("https://preview.example/api/shopify/install"));
+    assert.equal(new URL((await install.GET(new NextRequest("https://preview.example/api/shopify/install?shop="))).headers.get("location")!).searchParams.get("shopify_error"), "missing_shop");
+    const missing = await install.GET(new NextRequest("https://preview.example/api/shopify/install"));
+    const flashCookie = missing.headers.get("set-cookie")!.match(/shopify_error_flash=([^;]+)/)![1];
+    assert.equal(JSON.parse(decodeURIComponent(flashCookie)).flow, "nettmark");
+    const signedParams = new URLSearchParams({ timestamp: "123" });
+    signedParams.set("hmac", createHmac("sha256", process.env.SHOPIFY_CLIENT_SECRET!).update("timestamp=123").digest("hex"));
+    const signedMissing = await install.GET(new NextRequest(`https://preview.example/api/shopify/install?${signedParams}`));
+    const signedFlash = signedMissing.headers.get("set-cookie")!.match(/shopify_error_flash=([^;]+)/)![1];
+    assert.equal(JSON.parse(decodeURIComponent(signedFlash)).flow, "app_store");
+    const listing = await install.GET(new NextRequest("https://preview.example/api/shopify/install?retry=app_store"));
     assert.equal(listing.headers.get("location"), process.env.SHOPIFY_APP_STORE_URL);
     process.env.SHOPIFY_APP_STORE_URL = "https://evil.invalid/install";
-    assert.equal(new URL((await install.GET(new NextRequest("https://preview.example/api/shopify/install"))).headers.get("location")!).searchParams.get("shopify_error"), "configuration");
+    assert.equal(new URL((await install.GET(new NextRequest("https://preview.example/api/shopify/install?retry=app_store"))).headers.get("location")!).searchParams.get("shopify_error"), "configuration");
     process.env.SHOPIFY_APP_STORE_URL = "https://apps.shopify.com/mock-listing";
     const badLaunch = await install.GET(new NextRequest("https://preview.example/api/shopify/install?shop=demo&hmac=bad"));
     assert.equal(badLaunch.status, 401);
-    const started = await install.GET(new NextRequest("https://preview.example/api/shopify/install?shop=demo"));
+    const started = await install.GET(new NextRequest("https://preview.example/api/shopify/install?origin=nettmark&shop=demo"));
     const authorization = new URL(started.headers.get("location")!);
     assert.equal(authorization.hostname, "demo.myshopify.com");
     assert.equal(authorization.searchParams.get("redirect_uri"), "https://preview.example/api/shopify/callback");
@@ -356,7 +378,10 @@ async function testRoutes(secret: string) {
     assert.equal(errorOf(rejected), "invalid_hmac");
     assert.match(rejected.headers.get("set-cookie")!, /Max-Age=0/i);
     assert.equal(networkCalls, 0, "invalid callbacks cannot exchange tokens");
+    appStoreFreshBusiness = true;
+    const claimsBeforeStripeConnect = billingClaims;
     const success = await callback.GET(callbackRequest());
+    assert.equal(billingClaims, claimsBeforeStripeConnect, "signed-in Stripe Free connection does not claim Shopify billing");
     assert.equal(new URL(success.headers.get("location")!).origin, "https://preview.example");
     assert.equal(new URL(success.headers.get("location")!).searchParams.get("shopify"), "connected", "registration failure is non-fatal");
     assert.match(success.headers.get("set-cookie")!, /Max-Age=0/i);
@@ -366,7 +391,25 @@ async function testRoutes(secret: string) {
     assert.equal(rows[0].pixel_error, "extension_not_deployed", "undeployed extension does not break install");
     pixelMode = "active";
     assert.equal(new URL((await callback.GET(callbackRequest())).headers.get("location")!).searchParams.get("shopify"), "connected");
-    assert.equal(rows[0].pixel_status, "active", "callback automatically creates pixel");
+    assert.equal(rows[0].pixel_status, "active", "callback automatically creates pixel for the fresh Stripe Free business");
+    assert.equal(billingClaims, claimsBeforeStripeConnect, "pixel activation retains Stripe billing");
+    // Shopify may launch the app URL without an HMAC; the signed state still distinguishes
+    // that launch from the explicit Nettmark form, including signed-in reinstalls.
+    const unsignedLaunch = await install.GET(new NextRequest("https://preview.example/api/shopify/install?shop=demo"));
+    const unsignedAuth = new URL(unsignedLaunch.headers.get("location")!);
+    const unsignedParams = new URLSearchParams({ shop: "demo.myshopify.com", code: "mock-code", state: unsignedAuth.searchParams.get("state")! });
+    unsignedParams.set("hmac", createHmac("sha256", secret).update(Array.from(unsignedParams.entries()).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v}`).join("&")).digest("hex"));
+    const unsignedCallback = () => new NextRequest(`https://preview.example/api/shopify/callback?${unsignedParams}`, { headers: { cookie: unsignedLaunch.headers.get("set-cookie")!.split(";")[0] } });
+    const beforeUnsigned = billingClaims;
+    assert.equal(new URL((await callback.GET(unsignedCallback())).headers.get("location")!).pathname, "/business/choose-plan");
+    assert.equal(billingClaims, beforeUnsigned + 1, "signed-in unsigned Shopify launch claims billing");
+    shopifyReinstall = true;
+    const beforeReconnect = billingClaims;
+    assert.equal(new URL((await callback.GET(callbackRequest())).headers.get("location")!).pathname, "/business/my-business");
+    assert.equal(billingClaims, beforeReconnect + 1, "Nettmark reconnect claims for an existing Shopify business without plan redirect");
+    shopifyReinstall = false;
+    billingClaims = 0;
+    appStoreFreshBusiness = false;
     assert.ok(!JSON.stringify(await (await status.GET()).json()).includes("access_token"));
     rows[0].business_id = "other-business";
     const disconnectRequest = (origin = "https://preview.example") => new NextRequest("https://preview.example/api/shopify/disconnect", { method: "POST", headers: { origin, "Content-Type": "application/json" }, body: JSON.stringify({ id: owner }) });
@@ -418,6 +461,8 @@ async function testRoutes(secret: string) {
     refreshMode = "invalid";
     await assert.rejects(validAccessToken(db as never, "demo.myshopify.com", owner), /reauth_required/);
     assert.equal(rows[0].status, "disconnected");
+    assert([null, "extension_not_deployed", "pixel_activation_failed"].includes(rows[0].pixel_error));
+    assert.deepEqual(rows[0].scopes, []);
     assert.equal(rows[0].refresh_token_encrypted, null);
     refreshMode = "ok";
     await callback.GET(callbackRequest());
@@ -440,7 +485,8 @@ async function testRoutes(secret: string) {
     assert.deepEqual(lifecycle, ["pixel_delete", "revoke"], "delete pixel before token revocation");
     assert.equal(rows[0].access_token_encrypted, null);
     const raw = Buffer.from("mock raw webhook bytes");
-    const webhookRequest = (topic: string, hmac = createHmac("sha256", secret).update(raw).digest("base64")) => new NextRequest("https://preview.example/api/shopify/webhooks", { method: "POST", headers: { "x-shopify-topic": topic, "x-shopify-shop-domain": "demo.myshopify.com", "x-shopify-hmac-sha256": hmac }, body: raw });
+    let webhookSequence = 0;
+    const webhookRequest = (topic: string, hmac = createHmac("sha256", secret).update(raw).digest("base64")) => new NextRequest("https://preview.example/api/shopify/webhooks", { method: "POST", headers: { "x-shopify-webhook-id": String(++webhookSequence), "x-shopify-topic": topic, "x-shopify-shop-domain": "demo.myshopify.com", "x-shopify-hmac-sha256": hmac }, body: raw });
     assert.equal((await webhooks.POST(webhookRequest("app/uninstalled", "invalid"))).status, 401);
     const invalidShop = webhookRequest("app/uninstalled");
     invalidShop.headers.set("x-shopify-shop-domain", "demo.myshopify.com.evil.com");
@@ -448,18 +494,24 @@ async function testRoutes(secret: string) {
     const delayed = webhookRequest("app/uninstalled");
     delayed.headers.set("x-shopify-triggered-at", "2000-01-01T00:00:00Z");
     assert.equal((await webhooks.POST(delayed)).status, 200);
+    await flush();
     assert.equal(rows[0].status, "disconnected", "old uninstall cannot wipe a newer installation");
     const uninstall = webhookRequest("app/uninstalled");
     uninstall.headers.set("x-shopify-triggered-at", new Date(Date.now() + 1000).toISOString());
     assert.equal((await webhooks.POST(uninstall)).status, 200);
+    assert.equal(rows.length, 1, "acknowledged before processing");
+    await flush();
     assert.equal(rows.length, 0, "uninstall deletes connection (and FK-cascaded order dedupe)");
     for (const topic of ["customers/data_request", "customers/redact", "unknown"]) assert.equal((await webhooks.POST(webhookRequest(topic))).status, 200);
+    await flush();
     failDb = true;
     assert.equal((await webhooks.POST(webhookRequest("shop/redact"))).status, 503);
     failDb = false;
     assert.equal((await webhooks.POST(webhookRequest("shop/redact"))).status, 200);
+    await flush();
     assert.equal(rows.length, 0);
     assert.equal((await webhooks.POST(webhookRequest("shop/redact"))).status, 200);
+    await flush();
     user = null;
     const launchParams = new URLSearchParams({ shop: "pending.myshopify.com", timestamp: String(Date.now()) });
     launchParams.set("hmac", createHmac("sha256", secret).update(Array.from(launchParams.entries()).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v}`).join("&")).digest("hex"));
@@ -537,7 +589,7 @@ async function testRoutes(secret: string) {
     const reinstall = await install.GET(new NextRequest(`https://preview.example/api/shopify/install?${launchParams}`));
     assert.equal(new URL(reinstall.headers.get("location")!).pathname, "/admin/oauth/authorize", "existing connection never skips OAuth");
     const card = readFileSync("components/ShopifyConnectCard.tsx", "utf8");
-    assert.doesNotMatch(card, /<input|name="shop"|Shop domain/);
+    assert.match(card, /shopify-store-address/);
     const toml = readFileSync("shopify.app.toml", "utf8");
     assert.doesNotMatch(toml, /^topics = /m, "app-specific topics are rejected with the legacy install flow; they are registered per shop");
     assert.match(toml, /compliance_topics = \["customers\/data_request", "customers\/redact", "shop\/redact"\]/);

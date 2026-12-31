@@ -108,7 +108,9 @@ async function main() {
   const store: Row = { business_id: businessId, shop_domain: shop, status: 'connected', installed_at: '2026-01-01', access_token_encrypted: encryptToken('mock-token'), refresh_token_encrypted: encryptToken('mock-refresh'),
     access_token_expires_at: new Date(Date.now() + 3600000).toISOString(), refresh_token_expires_at: new Date(Date.now() + 7200000).toISOString() };
   const tables: Record<string, Row[]> = { business_entitlements: [entitlement], shopify_app_subscriptions: [subscription], shopify_stores: [store],
-    business_profiles: [{ id: businessId, business_email: 'mock@example.invalid' }], profiles: [{ id: businessId, role: 'business' }], shopify_pending_installs: [] };
+    business_profiles: [{ id: businessId, business_email: 'mock@example.invalid' }], profiles: [{ id: businessId, role: 'business' }], shopify_pending_installs: [], shopify_webhook_events: [] };
+  const callbacks: Array<() => Promise<void>> = [];
+  const flush = async () => { while (callbacks.length) await callbacks.shift()!(); };
   let syncWrites = 0;
   const adapter = {
     auth: { getUser: async () => ({ data: { user: { id: businessId, email: 'mock@example.invalid' } } }) },
@@ -120,6 +122,11 @@ async function main() {
         return { data: matches, error: null };
       };
       const query = {
+        async upsert(value: Row) { if (!tables[table].some(row => row.webhook_id === value.webhook_id)) tables[table].push({ ...value, status: 'pending', attempts: 0, created_at: new Date().toISOString(), updated_at: new Date().toISOString() }); return { error: null }; },
+        in(key: string, values: unknown[]) { matches = matches.filter(row => values.includes(row[key])); return query; },
+        or() { matches = matches.filter(row => row.status === 'pending' || row.status === 'failed' || row.status === 'processing'); return query; },
+        order() { return query; },
+        lte(key: string, value: unknown) { matches = matches.filter(row => String(row[key]) <= String(value)); return query; },
         select() { return query; },
         eq(key: string, value: unknown) { matches = matches.filter(row => row[key] === value); return query; },
         neq(key: string, value: unknown) { matches = matches.filter(row => row[key] !== value); return query; },
@@ -159,6 +166,25 @@ async function main() {
     assert.match(source, /claimShopifyBilling/);
     assert.match(source, /destination.pathname = ['"]\/business\/choose-plan/);
   }
+
+  // shp1 repair and Stripe takeover retain shop trial evidence without changing Stripe billing.
+  subscription.business_id = 'previous-owner'; subscription.trial_used = true; subscription.trial_started_at = '2026-01-01';
+  assert.equal(await claimShopifyBilling(db, businessId, shop, false), true);
+  assert.equal(subscription.business_id, businessId);
+  assert.equal(subscription.trial_used, true);
+  assert.equal(subscription.trial_started_at, '2026-01-01');
+  subscription.business_id = 'previous-owner'; entitlement.billing_provider = 'stripe';
+  entitlement.stripe_subscription_id = 'existing-stripe';
+  assert.equal(await claimShopifyBilling(db, businessId, shop, false), false);
+  assert.equal(subscription.business_id, businessId);
+  assert.equal(subscription.trial_used, true);
+  assert.equal(entitlement.billing_provider, 'stripe');
+  subscription.business_id = 'previous-owner'; store.business_id = 'another-owner';
+  await assert.rejects(claimShopifyBilling(db, businessId, shop, false), /shop_already_connected/);
+  assert.equal(subscription.business_id, 'previous-owner');
+  store.business_id = businessId; subscription.business_id = businessId;
+  entitlement.billing_provider = 'shopify'; entitlement.stripe_subscription_id = null;
+  delete subscription.trial_used; delete subscription.trial_started_at;
 
   tables.shopify_stores = [];
   assert.equal(await stripeBillingEligible(db, businessId, 'shopify'), true, 'uninstalled cancelled business can recover through Stripe');
@@ -222,6 +248,7 @@ async function main() {
   const load = createRequire(__filename);
   let signedIn = true;
   loader._load = function(name, parent, isMain) {
+    if (name === 'next/server') return { ...(originalLoad.call(this, name, parent, isMain) as object), after: (fn: () => Promise<void>) => callbacks.push(fn) };
     if (name.includes('supabase/createServerClient')) return { createServerSupabaseClient: () => db };
     if (name.includes('lib/shopify/server')) return { requireBusiness: async () => { if (!signedIn) throw new Error('unauthorized'); return { admin: db, businessId }; }, webhookBaseUrl: () => 'https://example.invalid' };
     if (name === '@supabase/auth-helpers-nextjs') return { createRouteHandlerClient: () => adapter };
@@ -274,13 +301,18 @@ async function main() {
     assert.equal((await webhooks.POST(webhook(false))).status, 401);
     subscription.mutation_pending = true;
     const retry = await webhooks.POST(webhook(true));
-    assert.equal(retry.status, 503, 'pending plan mutation must request Shopify retry');
+    assert.equal(retry.status, 200, 'delivery is acknowledged before processing');
+    assert.equal(tables.shopify_webhook_events[0].status, 'pending');
+    await flush();
+    assert.equal(tables.shopify_webhook_events[0].status, 'failed');
     assert.equal(await retry.text(), '', 'retry response leaks no details');
     subscription.mutation_pending = false;
     queriedStatus = 'FROZEN';
     assert.equal((await webhooks.POST(webhook(true))).status, 200);
+    await flush();
     assert.equal(entitlement.billing_status, 'subscription_past_due', 'signed ACTIVE payload cannot override re-queried FROZEN');
     assert.equal((await webhooks.POST(webhook(true))).status, 200);
+    await flush();
     assert.equal(entitlement.billing_status, 'subscription_past_due');
   } finally { loader._load = originalLoad; globalThis.fetch = originalFetch; }
   subscription.observed_at = ''; subscription.status = 'CANCELLED'; queriedStatus = 'CANCELLED';
@@ -310,7 +342,7 @@ async function main() {
       const filters: Array<[string, unknown]> = [];
       let mode: 'select' | 'update' | 'delete' = 'select'; let patch: Row = {};
       const match = (r: Row) => filters.every(([k, v]) => r[k] === v);
-      const chain: any = {
+      const chain = {
         select() { return chain; }, update(p: Row) { mode = 'update'; patch = p; return chain; }, delete() { mode = 'delete'; return chain; },
         eq(k: string, v: unknown) { filters.push([k, v]); return chain; },
         then(resolve: (v: unknown) => void) {
@@ -332,7 +364,7 @@ async function main() {
     assert.equal(ents[0].growth_trial_used, true, 'consumed Shopify trial carried to entitlement');
     assert.equal(ents[1].growth_trial_used, false);
     await redactShopifyBilling(db, 'redact.myshopify.com');
-    assert.match(readFileSync('app/api/shopify/webhooks/route.ts', 'utf8'), /await redactShopifyBilling\(admin, domain\)/);
+    assert.match(readFileSync('lib/shopify/webhook-worker.ts', 'utf8'), /await redactShopifyBilling\(admin, domain\)/);
   }
   const sql = readFileSync('supabase/migrations/20261116120000_shopify_billing.sql', 'utf8');
   assert.match(sql, /ENABLE ROW LEVEL SECURITY/);

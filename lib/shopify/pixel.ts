@@ -19,14 +19,21 @@ export async function activatePixel(shop: string, token: string, base: string, r
   const pixel_updated_at = new Date().toISOString();
   let pixel_id: string | null = null;
   try {
-    pixel_id = await readPixel(shop, token, request);
-    const action = pixel_id ? 'webPixelUpdate' : 'webPixelCreate';
     const settings = JSON.stringify({ shopKey: shop, ingestUrl: protectedCallbackUrl(`${base}/api/shopify/pixel-events`) });
-    const data = await pixelGraphql(shop, token, pixel_id
-      ? 'mutation NettmarkPixel($id: ID!, $pixel: WebPixelInput!) { webPixelUpdate(id: $id, webPixel: $pixel) { webPixel { id } userErrors { code message } } }'
-      : 'mutation NettmarkPixel($pixel: WebPixelInput!) { webPixelCreate(webPixel: $pixel) { webPixel { id } userErrors { code message } } }',
-    pixel_id ? { id: pixel_id, pixel: { settings } } : { pixel: { settings } }, request);
-    const result = data?.[action];
+    const created = await pixelGraphql(shop, token,
+      'mutation NettmarkPixel($pixel: WebPixelInput!) { webPixelCreate(webPixel: $pixel) { webPixel { id } userErrors { code message } } }',
+      { pixel: { settings } }, request);
+    let result = created?.webPixelCreate;
+    if (result?.userErrors?.length) {
+      // A failed lookup must retain the original create error classification.
+      try { pixel_id = await readPixel(shop, token, request); } catch { /* classify the create error below */ }
+    }
+    if (pixel_id) {
+      const updated = await pixelGraphql(shop, token,
+        'mutation NettmarkPixel($id: ID!, $pixel: WebPixelInput!) { webPixelUpdate(id: $id, webPixel: $pixel) { webPixel { id } userErrors { code message } } }',
+        { id: pixel_id, pixel: { settings } }, request);
+      result = updated?.webPixelUpdate;
+    }
     if (result?.userErrors?.length) {
       const missing = result.userErrors.some((e: { code?: string; message?: string }) => /extension|not deployed|not found/i.test(`${e.code} ${e.message}`));
       throw new Error(missing ? 'extension_not_deployed' : 'pixel_activation_failed');

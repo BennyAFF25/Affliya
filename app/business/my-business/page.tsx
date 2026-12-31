@@ -230,6 +230,12 @@ function getOfferMetaStatus(offer: Offer) {
 
 export default function MyBusinessPage() {
   const [mobileView, setMobileView] = useState<MobileBusinessView>("overview");
+  useEffect(() => {
+    const openShopify = () => { if (window.location.hash === "#shopify-store-address") { setMobileView("setup"); requestAnimationFrame(() => document.getElementById("shopify-store-address")?.focus()); } };
+    openShopify();
+    window.addEventListener("hashchange", openShopify);
+    return () => window.removeEventListener("hashchange", openShopify);
+  }, []);
   // Read before ShopifyConnectCard removes callback params in its passive effect.
   useLayoutEffect(() => {
     const params = new URLSearchParams(window.location.search);

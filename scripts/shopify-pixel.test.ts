@@ -115,6 +115,7 @@ async function adminTests() {
     if (undeployed) return Response.json({ data: { webPixelCreate: { userErrors: [{ message: 'No web pixel extension found for this app.' }] } } });
     const action = body.query.includes('webPixelUpdate') ? 'webPixelUpdate' : body.query.includes('webPixelDelete') ? 'webPixelDelete' : 'webPixelCreate';
     if (action === 'webPixelDelete') { const old = id; id = null; return Response.json({ data: { webPixelDelete: { deletedWebPixelId: old } } }); }
+    if (action === 'webPixelCreate' && id) return Response.json({ data: { webPixelCreate: { userErrors: [{ code: 'UNEXPECTED', message: 'A pixel is registered' }] } } });
     const settings = JSON.parse(body.variables.pixel.settings);
     assert.deepEqual(settings, { shopKey: shop, ingestUrl: 'https://nettmark.test/api/shopify/pixel-events' });
     id = 'gid://shopify/WebPixel/1';
@@ -123,12 +124,21 @@ async function adminTests() {
   assert.equal(await readPixel(shop, 'mock-token', mock), null);
   assert.equal((await activatePixel(shop, 'mock-token', 'https://nettmark.test', mock)).pixel_status, 'active');
   assert(calls.some(q => q.includes('webPixelCreate')));
+  assert(!calls.slice(1).some(q => q.startsWith('query')), 'fresh install creates without a lookup');
   assert.equal((await activatePixel(shop, 'mock-token', 'https://nettmark.test', mock)).pixel_status, 'active');
   assert(calls.some(q => q.includes('webPixelUpdate')));
   await deletePixel(shop, 'mock-token', mock); assert.equal(id, null);
   undeployed = true;
   assert.equal((await activatePixel(shop, 'mock-token', 'https://nettmark.test', mock)).pixel_error, 'extension_not_deployed');
   assert.equal((await activatePixel(shop, 'mock-token', 'https://nettmark.test', async () => new Response(null, { status: 500 }))).pixel_error, 'pixel_activation_failed');
+  let lookupCalls = 0;
+  const failedLookup: typeof fetch = async (_url, options) => {
+    const query = JSON.parse(String(options?.body)).query;
+    if (query.startsWith('query')) { lookupCalls++; throw new Error('lookup failed'); }
+    return Response.json({ data: { webPixelCreate: { userErrors: [{ message: 'extension not deployed' }] } } });
+  };
+  assert.equal((await activatePixel(shop, 'mock-token', 'https://nettmark.test', failedLookup)).pixel_error, 'extension_not_deployed');
+  assert.equal(lookupCalls, 1);
   process.env.VERCEL_ENV = 'preview';
   process.env.VERCEL_AUTOMATION_BYPASS_SECRET = 'mock +/&?=bypass';
   const preview: typeof fetch = async (_url, options) => {
@@ -177,7 +187,7 @@ async function main() {
   assert.match(sql,/SECURITY INVOKER/); assert.match(sql,/REVOKE ALL ON FUNCTION[^;]+FROM PUBLIC, anon, authenticated/);
   assert.match(sql,/ON CONFLICT \(shop_domain, order_id\) DO NOTHING/);
   assert.match(sql,/NULL, NULL/,'IP and user-agent are not recorded');
-  assert(!readFileSync('app/api/shopify/status/route.ts','utf8').includes('pixel_id'));
+  assert.match(sql, /pixel_error IS NULL OR pixel_error IN \('extension_not_deployed', 'pixel_activation_failed'\)/);
   console.log('shopify-pixel: ingress, privacy, identity, dedupe, limiter, Admin API and extension mocks passed');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

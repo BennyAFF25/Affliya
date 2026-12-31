@@ -116,8 +116,8 @@ export async function releaseShopBillingFromPreviousOwner(admin: SupabaseClient,
 export async function claimShopifyBilling(admin: SupabaseClient, businessId: string, shop: string, appStoreFirst: boolean) {
   const { data: entitlement, error } = await admin.from('business_entitlements').select('*').eq('business_id', businessId).maybeSingle();
   if (error || !entitlement) throw new Error('database');
-  if (resolveBillingRoute(entitlement, appStoreFirst) !== 'shopify') return false;
   await releaseShopBillingFromPreviousOwner(admin, businessId, shop);
+  if (resolveBillingRoute(entitlement, appStoreFirst) !== 'shopify') return false;
   const result = await admin.rpc('claim_shopify_billing', { p_business: businessId, p_shop: shop });
   if (result.error) {
     // Database messages carry no secrets; log them so a failed claim is diagnosable from runtime logs.
