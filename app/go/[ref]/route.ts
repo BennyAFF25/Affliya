@@ -352,17 +352,29 @@ export async function GET(request: NextRequest, context: any) {
     }
   }
 
-  if (!automated) await supabaseAdmin.from("clicks").insert([
-    {
-      offer_id: offerId,
-      affiliate_id: affiliateId,
-      ref_code: ref,
-      ip_address: ipAddress,
-      campaign_type: campaignType,
-      platform_violation: false,
-      campaign_id: canonicalCampaignId || campaignId,
-    },
-  ]);
+  if (!automated) {
+    try {
+      // clicks.affiliate_id is a UUID; affiliateId above is the resolved affiliate email.
+      const click = {
+        offer_id: offerId,
+        affiliate_id: affiliateProfile.id,
+        ref_code: ref,
+        ip_address: ipAddress,
+        campaign_type: campaignType,
+        campaign_id: canonicalCampaignId || campaignId,
+      };
+      let { error: clickError } = await supabaseAdmin.from("clicks").insert([{ ...click, platform_violation: false }]);
+      // Some databases no longer have the legacy platform_violation column.
+      if (clickError && (clickError.code === "PGRST204" || clickError.code === "42703") &&
+          clickError.message?.includes("platform_violation")) {
+        ({ error: clickError } = await supabaseAdmin.from("clicks").insert([click]));
+      }
+      if (clickError) console.warn("[go/ref] Click not recorded", { code: clickError.code });
+    } catch {
+      // Click logging must not prevent the redirect.
+      console.warn("[go/ref] Click not recorded");
+    }
+  }
 
   // --------------------------------------------------
   // 5. Build redirect URL (same pattern as organic)
