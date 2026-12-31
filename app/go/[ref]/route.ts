@@ -318,6 +318,35 @@ export async function GET(request: NextRequest, context: any) {
   console.log("[go/ref] Click context:", { referer, userAgent, ipAddress });
 
   const automated = isLikelyAutomatedVisit(userAgent) || request.headers.get("purpose") === "prefetch" || request.headers.get("sec-purpose")?.includes("prefetch");
+  // Shopify stores have no Nettmark tracker script, and the Shopify pixel only sends purchases, so a /go
+  // redirect to a connected Shopify store is recorded as an unverified landing visit for the campaign.
+  if (!automated && offerId && (canonicalCampaignId || campaignId)) {
+    try {
+      const { data: offerOwner } = await supabaseAdmin.from("offers").select("business_email").eq("id", offerId).maybeSingle();
+      const ownerEmail = String(offerOwner?.business_email || "").trim();
+      if (ownerEmail) {
+        const { data: owner } = await supabaseAdmin.from("business_profiles").select("id").ilike("business_email", ownerEmail).limit(1).maybeSingle();
+        if (owner?.id) {
+          const { data: shopifyStore } = await supabaseAdmin.from("shopify_stores").select("id")
+            .eq("business_id", owner.id).eq("status", "connected").limit(1).maybeSingle();
+          if (shopifyStore?.id) {
+            const { error: visitError } = await supabaseAdmin.from("campaign_tracking_events").insert({
+              event_type: "page_view",
+              affiliate_id: affiliateId,
+              campaign_id: canonicalCampaignId || campaignId,
+              offer_id: offerId,
+              business_id: owner.id,
+              event_data: { source: "nettmark_go", platform: "shopify" },
+            });
+            if (visitError) console.warn("[go/ref] Shopify landing visit not recorded", { code: visitError.code });
+          }
+        }
+      }
+    } catch {
+      console.warn("[go/ref] Shopify landing visit lookup failed");
+    }
+  }
+
   if (!automated) await supabaseAdmin.from("clicks").insert([
     {
       offer_id: offerId,

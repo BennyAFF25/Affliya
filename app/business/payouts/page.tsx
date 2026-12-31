@@ -25,7 +25,28 @@ type WPayout = {
   recurring_term_months?: number | null;
   recurring_payout_mode?: string | null;
   recurring_payout_interval?: string | null;
+  source_event_id?: string | null;
+  /** Store order id of the conversion behind this payout (e.g. Shopify order id), when known. */
+  order_id?: string | null;
 };
+
+/** Adds the store order id from each payout's source conversion event (order id only; no buyer data). */
+async function attachOrderIds(client: typeof supabase, rows: WPayout[]): Promise<WPayout[]> {
+  const ids = Array.from(new Set(rows.map((r) => r.source_event_id).filter(Boolean))) as string[];
+  if (!ids.length) return rows;
+  try {
+    const { data, error } = await client.from("campaign_tracking_events").select("id,event_data").in("id", ids);
+    if (error || !data) return rows;
+    const byEvent: Record<string, string> = {};
+    (data as { id: string; event_data?: { order_id?: unknown } | null }[]).forEach((e) => {
+      const orderId = e.event_data?.order_id;
+      if (orderId != null && String(orderId).trim()) byEvent[e.id] = String(orderId);
+    });
+    return rows.map((r) => ({ ...r, order_id: r.source_event_id ? byEvent[r.source_event_id] || null : null }));
+  } catch {
+    return rows;
+  }
+}
 
 type RecurringInstance = {
   id: string;
@@ -171,7 +192,7 @@ export default function BusinessPayoutsPage() {
         return;
       }
 
-      const rows = (data || []) as unknown as WPayout[];
+      const rows = await attachOrderIds(supabase, (data || []) as unknown as WPayout[]);
       setPayouts(rows);
 
       const { data: recurringData, error: recurringError } = await supabase
@@ -332,7 +353,7 @@ export default function BusinessPayoutsPage() {
         .select("*")
         .eq("business_email", email!)
         .order("created_at", { ascending: false });
-      setPayouts((data || []) as WPayout[]);
+      setPayouts(await attachOrderIds(supabase, (data || []) as WPayout[]));
 
       const { data: recurringData } = await supabase
         .from("recurring_commission_instances")
@@ -800,6 +821,9 @@ function Table({
                 <div className="text-[var(--foreground)]">
                   {r.offer_id ? offersById[r.offer_id] || r.offer_id : "—"}
                 </div>
+                {r.order_id && (
+                  <div className="mt-1 text-xs text-[var(--muted-foreground)]">Order #{r.order_id}</div>
+                )}
                 {(r.is_recurring || r.recurring_instance_id) && (
                   <div className="mt-1 text-xs text-[var(--muted-foreground)]">
                     {formatRecurringTermDetail(null, r)}
