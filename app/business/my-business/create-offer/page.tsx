@@ -81,6 +81,7 @@ function CreateOfferPageInner() {
   const [price, setPrice] = useState("");
   const [commissionValue, setCommissionValue] = useState(0);
   const [currency, setCurrency] = useState("AUD");
+  const [distribute, setDistribute] = useState(false);
   const [participationMode, setParticipationMode] = useState<"open" | "approval_required" | "private">("open");
   const [conversionScope, setConversionScope] = useState<
     "store_wide" | "specific_products"
@@ -502,6 +503,8 @@ function CreateOfferPageInner() {
       commission_value: commissionValue,
       currency,
       participation_mode: participationMode,
+      ...(process.env.NEXT_PUBLIC_OFFER_DISTRIBUTION === "1"
+        ? { distribute_publicly: distribute && participationMode !== "private" } : {}),
       conversion_scope: conversionScope,
       eligible_product_ids: parsedEligibleProductIds,
       eligible_variant_ids: parsedEligibleVariantIds,
@@ -918,6 +921,13 @@ function CreateOfferPageInner() {
                   <option value="approval_required">Approval Required</option>
                   <option value="private">Private</option>
                 </Select>
+                {process.env.NEXT_PUBLIC_OFFER_DISTRIBUTION === "1" && participationMode !== "private" && (
+                  <label className="mt-4 flex items-start gap-3 text-sm text-white/80">
+                    <input type="checkbox" className="mt-1 accent-[#00c2cb]" checked={distribute}
+                      onChange={event => setDistribute(event.target.checked)} />
+                    Publish a public offer page and share this offer in connected communities. Your title, description and commission will be public. Shared posts may remain after you archive the offer.
+                  </label>
+                )}
                 <p className="mt-2 text-xs text-white/55">
                   Open offers let affiliates start immediately. Approval Required preserves the request queue. Private keeps the offer restricted.
                 </p>

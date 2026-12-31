@@ -48,6 +48,11 @@ async function main() {
       if (url.hostname === "policy-fixture.supabase.co") {
         if (url.pathname === "/auth/v1/user") return json(user);
         if (url.pathname === "/auth/v1/token") return json(session);
+        // Supabase transports this STABLE balance read over POST.
+        if (url.pathname === "/rest/v1/rpc/get_launch_wallet_available" && request.method() === "POST") {
+          const args = request.postDataJSON();
+          if (args.p_affiliate_email === user.email && args.p_exclude_reference_id == null) return json(0);
+        }
         if (request.method() !== "GET") { writes.push(url.pathname); return json({ message: "Unexpected persistence write" }, 400); }
         const table = url.pathname.split("/").pop();
         const rows = table === "offers" ? [row] : table === "profiles" ? [{ id: userId, role: "affiliate", email: user.email, terms_accepted: true, onboarding_completed: true }] : table === "affiliate_requests" ? [{ status: "approved" }] : [];
@@ -58,6 +63,8 @@ async function main() {
       if (url.pathname === "/api/onboarding/affiliate-offers") return json({ offers, userId, termsAccepted: true });
       if (url.pathname.endsWith("/brand-content")) return json({ ok: true, assets: [] });
       if (url.pathname.endsWith("/generate-promotion")) return json({ available: false });
+      if (request.method() === "GET" && url.pathname === "/api/affiliate/offers/" + offerId + "/start")
+        return json({ ok: true, participationMode: "open", participation: { status: "approved" } });
       if (url.pathname.endsWith("/start") || url.pathname.endsWith("/ready-organic-promotion") || url.pathname.includes("/launch") || url.pathname.includes("/stripe/")) {
         writes.push(url.pathname); return json({ message: "Unexpected promotion/financial action" }, 400);
       }
