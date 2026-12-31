@@ -91,6 +91,7 @@ export async function GET() {
       isGrowth,
       hasMetaConnection,
       businessId: business.id,
+      billingProvider: entitlement?.billingProvider ?? "stripe",
       billingStatus,
       currentPeriodEnd: entitlement?.subscriptionCurrentPeriodEnd || null,
       cancelAtPeriodEnd,

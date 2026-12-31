@@ -10,6 +10,7 @@ type MetaSetupStatus = {
   hasMetaConnection: boolean;
   businessId: string | null;
   billingStatus: string;
+  billingProvider?: "stripe" | "shopify";
   currentPeriodEnd: string | null;
   cancelAtPeriodEnd: boolean;
 };
@@ -65,8 +66,18 @@ export default function GrowthMetaSetupPrompt() {
         if (cancelled) return;
 
         if (isCancelledBillingStatus(json.billingStatus)) {
-          window.location.replace("/business/choose-plan?resume=1");
-          return;
+          // Cancelling or disconnecting a Shopify subscription leaves the brand on the Free plan.
+          if (json.billingProvider !== "shopify") {
+            window.location.replace("/business/choose-plan?resume=1");
+            return;
+          }
+          const response = await fetch("/api/business-subscription/plan-step-status", { cache: "no-store" });
+          const gate = response.ok ? await response.json() : null;
+          if (cancelled) return;
+          if (!gate || gate.required !== false) {
+            window.location.replace("/business/choose-plan?resume=1");
+            return;
+          }
         }
 
         setStatus(json);

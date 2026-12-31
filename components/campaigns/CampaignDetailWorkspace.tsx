@@ -1,4 +1,5 @@
 "use client";
+import { formatMoney } from "@/../utils/currency";
 import React from "react";
 import { isFundingPaused } from "../../utils/wallet/spendableBalance";
 
@@ -63,6 +64,9 @@ type Props = {
   audience?: "affiliate" | "business";
   businessAffiliate?: string | null;
   businessRevenue?: number;
+  // Currency of the tracked conversions (the offer currency when none is stored). Null/"MIXED" are labelled, never assumed USD.
+  businessRevenueCurrency?: string | null;
+  businessOrders?: { orderId: string; amount: number | null; currency: string | null; createdAt: string }[];
   businessCanPause?: boolean;
   businessPauseLoading?: boolean;
   businessSyncMessage?: string | null;
@@ -153,6 +157,7 @@ export default function CampaignDetailWorkspace({
   copied, money, syncingSpend, controllingMeta, onCopy, onSyncSpend, onMetaControl,
   onDeleteOrganic, showEmailModal, onEmailModalChange,
   audience = "affiliate", businessAffiliate, businessRevenue = 0,
+  businessRevenueCurrency = null, businessOrders = [],
   businessCanPause = false, businessPauseLoading = false,
   businessSyncMessage, onBusinessPause,
 }: Props) {
@@ -256,7 +261,7 @@ export default function CampaignDetailWorkspace({
                   <Metric label="Landing visits" value={stats.clicks.toLocaleString()} note="Unverified Nettmark visits" icon={<Globe2 className="h-[18px] w-[18px]" />} />
                   <Metric label="Add to carts" value={stats.carts.toLocaleString()} note="Nettmark tracked events" icon={<ShoppingCart className="h-[18px] w-[18px]" />} />
                   <Metric label="Conversions" value={stats.conversions.toLocaleString()} note="Nettmark attribution" icon={<Check className="h-[18px] w-[18px]" />} />
-                  <Metric label="Tracked revenue" value={new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(businessRevenue)} note="Tracked event amount (USD)" icon={<Wallet className="h-[18px] w-[18px]" />} />
+                  <Metric label="Tracked revenue" value={formatTrackedRevenue(businessRevenue, businessRevenueCurrency)} note={trackedRevenueNote(businessRevenueCurrency)} icon={<Wallet className="h-[18px] w-[18px]" />} />
                 </>
               ) : (
                 <>
@@ -323,7 +328,8 @@ export default function CampaignDetailWorkspace({
                   ["Commission", offer?.commission ? String(offer.commission) + "%" : "Not set"],
                   ...(isBusiness && businessAffiliate ? [["Affiliate", businessAffiliate]] : []),
                   ...(isBusiness ? [["Add to carts", stats.carts.toLocaleString()],
-                    ["Tracked revenue (USD)", new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(businessRevenue)]] : []),
+                    [trackedRevenueLabel(businessRevenueCurrency), formatTrackedRevenue(businessRevenue, businessRevenueCurrency)],
+                    ...(businessOrders.length ? [["Orders", businessOrders.map((o) => "#" + o.orderId).join(", ")]] : [])] : []),
                   ["Started", dateLabel(campaign.created_at)],
                   ...(!isOrganic ? (isBusiness
                     ? [["Awaiting settlement", money(outstanding)]]
@@ -428,4 +434,22 @@ export default function CampaignDetailWorkspace({
       ) : null}
     </main>
   );
+}
+
+function trackedCurrencyCode(currency: string | null | undefined): string | null {
+  const code = String(currency || "").trim().toUpperCase();
+  return /^[A-Z]{3}$/.test(code) ? code : null;
+}
+function formatTrackedRevenue(amount: number, currency: string | null | undefined): string {
+  if (currency === "MIXED") return amount.toFixed(2) + " (mixed currencies)";
+  const code = trackedCurrencyCode(currency);
+  return code ? formatMoney(amount, code) : amount.toFixed(2) + " (currency not set)";
+}
+function trackedRevenueNote(currency: string | null | undefined): string {
+  const code = trackedCurrencyCode(currency);
+  return code ? "Tracked event amount (" + code + ")" : "Tracked event amount";
+}
+function trackedRevenueLabel(currency: string | null | undefined): string {
+  const code = trackedCurrencyCode(currency);
+  return code ? "Tracked revenue (" + code + ")" : "Tracked revenue";
 }

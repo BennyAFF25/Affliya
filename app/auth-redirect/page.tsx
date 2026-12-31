@@ -1,7 +1,7 @@
 "use client";
 
 import { affiliateLoginDestination } from "../../utils/affiliate/loginDestination";
-import { businessLoginDestination } from "../../utils/businessLoginDestination";
+import { businessLoginDestination, SHOPIFY_COMPLETE_PATH } from "../../utils/businessLoginDestination";
 
 import React, { useEffect } from "react";
 import { useRouter } from "next/navigation";
@@ -38,7 +38,8 @@ export default function AuthRedirect() {
         router.replace(destination);
       } else if (role === "business") {
         const destination = await businessLoginDestination(roleReturnTo(returnTo, role));
-        router.replace(destination);
+        if (destination === SHOPIFY_COMPLETE_PATH) window.location.assign(destination);
+        else router.replace(destination);
       } else {
         const loginPath = roleReturnTo(returnTo, "affiliate")
           ? `/login/affiliate?next=${encodeURIComponent(returnTo!)}`

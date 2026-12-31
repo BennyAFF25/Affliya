@@ -6,6 +6,7 @@ import { useUser } from "@supabase/auth-helpers-react";
 import { Sparkles } from "lucide-react";
 import { supabase } from "utils/supabase/pages-client";
 import toast from "react-hot-toast";
+import { formatSubscriptionStatus } from "utils/subscriptionStatusLabel";
 
 type SubscriptionState = {
   status: string | null;
@@ -15,21 +16,6 @@ type SubscriptionState = {
   isGrandfathered: boolean;
   subscriptionRequired: boolean;
 };
-
-function formatSubscriptionStatus(status: string | null) {
-  const normalized = String(status || "").toLowerCase();
-
-  if (!normalized) return "Not started";
-  if (normalized === "grandfathered") return "Grandfathered";
-  if (normalized === "trialing" || normalized === "subscription_trialing") return "Trial active";
-  if (normalized === "active" || normalized === "subscription_active") return "Active";
-  if (normalized === "past_due" || normalized === "subscription_past_due") return "Past due";
-  if (normalized === "canceled" || normalized === "cancelled" || normalized === "subscription_cancelled") return "Canceled";
-  if (normalized === "incomplete" || normalized === "subscription_incomplete") return "Incomplete";
-  if (normalized === "subscription_required") return "Subscription required";
-
-  return normalized.replace(/_/g, " ").replace(/\b\w/g, (char) => char.toUpperCase());
-}
 
 function formatSubscriptionDate(value: string | null) {
   if (!value) return null;
@@ -50,6 +36,9 @@ export default function BusinessSettingsPage() {
   const [businessId, setBusinessId] = useState<string | null>(null);
   const [businessName, setBusinessName] = useState("");
   const [billingEmail, setBillingEmail] = useState("");
+  const [billingEmailTouched, setBillingEmailTouched] = useState(false);
+  const [profileSubmitted, setProfileSubmitted] = useState(false);
+  const billingEmailInvalid = !!billingEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(billingEmail.trim());
   const [loadingProfile, setLoadingProfile] = useState(true);
   const [savingProfile, setSavingProfile] = useState(false);
 
@@ -60,6 +49,15 @@ export default function BusinessSettingsPage() {
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [loadingSubscription, setLoadingSubscription] = useState(true);
   const [managingSubscription, setManagingSubscription] = useState(false);
+  const [shopifyBilled, setShopifyBilled] = useState(false);
+  const [shopifyDisconnected, setShopifyDisconnected] = useState(false);
+  useEffect(() => {
+    let active = true;
+    setShopifyDisconnected(false);
+    if (shopifyBilled) void fetch("/api/shopify/status", { cache: "no-store" }).then(async response => { if (!response.ok) return; const data = await response.json(); if (active && Array.isArray(data.stores)) setShopifyDisconnected(!data.stores.some((store: { status: string }) => store.status === "connected")); }).catch(() => {});
+    return () => { active = false; };
+  }, [shopifyBilled]);
+  const [billingProviderError, setBillingProviderError] = useState(false);
   const [subscription, setSubscription] = useState<SubscriptionState>({
     status: null,
     currentPeriodEnd: null,
@@ -96,13 +94,15 @@ export default function BusinessSettingsPage() {
         const { data: entitlementData, error: entitlementError } = await (supabase as any)
           .from("business_entitlements")
           .select(
-            "billing_status, is_grandfathered, subscription_required, subscription_current_period_end, stripe_subscription_id, subscription_stripe_customer_id",
+            "billing_provider, billing_status, is_grandfathered, subscription_required, subscription_current_period_end, stripe_subscription_id, subscription_stripe_customer_id",
           )
           .eq("business_id", resolvedBusinessId)
           .maybeSingle();
 
+        setBillingProviderError(Boolean(entitlementError));
         if (!entitlementError && entitlementData) {
           const row = entitlementData as any;
+          setShopifyBilled(row.billing_provider === "shopify");
           setSubscription({
             status: row.is_grandfathered ? "grandfathered" : row.billing_status ?? null,
             currentPeriodEnd: row.subscription_current_period_end ?? null,
@@ -112,6 +112,7 @@ export default function BusinessSettingsPage() {
             subscriptionRequired: Boolean(row.subscription_required),
           });
         } else {
+          setShopifyBilled(false);
           setSubscription({
             status: null,
             currentPeriodEnd: null,
@@ -122,6 +123,7 @@ export default function BusinessSettingsPage() {
           });
         }
       } else {
+        setShopifyBilled(false);
         setSubscription({
           status: null,
           currentPeriodEnd: null,
@@ -201,7 +203,8 @@ export default function BusinessSettingsPage() {
 
   const handleSaveProfile = async (e: FormEvent) => {
     e.preventDefault();
-    if (!user?.email) return;
+    setProfileSubmitted(true);
+    if (!user?.email || billingEmailInvalid) return;
 
     setSavingProfile(true);
 
@@ -278,7 +281,7 @@ export default function BusinessSettingsPage() {
     }
   };
 
-  const subscriptionStatusLabel = formatSubscriptionStatus(subscription.status);
+  const subscriptionStatusLabel = formatSubscriptionStatus(subscription.status, shopifyBilled);
   const subscriptionDateLabel = formatSubscriptionDate(subscription.currentPeriodEnd);
   const hasPortalAccess = !subscription.isGrandfathered && (!!subscription.customerId || !!subscription.subscriptionId);
 
@@ -412,12 +415,16 @@ export default function BusinessSettingsPage() {
                     Billing email
                   </label>
                   <input
-                    type="email"
+                    type="text"
+                    inputMode="email"
+                    onBlur={() => setBillingEmailTouched(true)}
+                    aria-invalid={(billingEmailTouched || profileSubmitted) && billingEmailInvalid}
                     value={billingEmail}
                     onChange={(e) => setBillingEmail(e.target.value)}
-                    className="w-full rounded-lg border border-[var(--border)] bg-[var(--input-background)] px-3 py-2 text-sm text-[var(--foreground)] focus:outline-none focus:ring-1 focus:ring-[var(--ring)]"
+                    className={`w-full rounded-lg border bg-[var(--input-background)] px-3 py-2 text-sm text-[var(--foreground)] focus:outline-none focus:ring-1 focus:ring-[var(--ring)] ${(billingEmailTouched || profileSubmitted) && billingEmailInvalid ? "border-red-500" : "border-[var(--border)]"}`}
                     placeholder="Where invoices and receipts should be sent"
                   />
+                  {(billingEmailTouched || profileSubmitted) && billingEmailInvalid && <p role="alert" className="mt-1 text-xs text-red-500">Enter a valid billing email.</p>}
                 </div>
 
                 <button
@@ -440,8 +447,13 @@ export default function BusinessSettingsPage() {
                   Subscription & billing
                 </h2>
                 <p className="text-xs text-[var(--muted-foreground)]">
-                  Manage the A$49/month Nettmark Business subscription, invoices,
-                  payment method, and cancellation from the Stripe billing portal.
+                  {loadingSubscription
+                    ? "Loading billing details…"
+                    : billingProviderError
+                      ? "Billing details are temporarily unavailable. Reload the page to try again."
+                    : shopifyBilled
+                    ? "Your Nettmark plan is billed and managed through Shopify. Charges appear on your Shopify invoice, and you can review or cancel the subscription in your Shopify admin under Settings, then Billing."
+                    : "Manage the A$49/month Nettmark Business subscription, invoices, payment method, and cancellation from the Stripe billing portal."}
                 </p>
               </div>
 
@@ -458,7 +470,15 @@ export default function BusinessSettingsPage() {
               ) : (
                 <>
                   <p className="text-sm text-[var(--foreground)]">
-                    {subscription.isGrandfathered
+                    {shopifyBilled
+                      ? subscription.status === "subscription_trialing" || subscription.status === "trialing"
+                        ? `Growth trial through Shopify ends ${subscriptionDateLabel ?? "soon"}.`
+                        : subscription.status === "subscription_active" || subscription.status === "active"
+                          ? `Your Nettmark Growth subscription is billed through Shopify and renews ${subscriptionDateLabel ?? "automatically"}.`
+                          : subscription.status === "subscription_past_due"
+                            ? "Shopify could not collect the last Growth charge. Check Settings, then Billing in your Shopify admin."
+                            : "You are on the Free plan. You can upgrade to Growth at any time and approve the charge in Shopify."
+                      : subscription.isGrandfathered
                       ? "This existing business is grandfathered and does not need the A$49/month Nettmark Business subscription."
                       : subscription.status === "subscription_trialing" || subscription.status === "trialing"
                         ? `Trial ends ${subscriptionDateLabel ?? "soon"}.`
@@ -474,13 +494,24 @@ export default function BusinessSettingsPage() {
                   </p>
 
                   <p className="mt-2 text-[11px] text-[var(--muted-foreground)]">
-                    Trial cancellations and payment-method changes happen in Stripe so billing stays clean and self-serve.
+                    {shopifyBilled
+                      ? "Trial cancellations, payment method and invoices are handled by Shopify. There is no Stripe subscription for this business."
+                      : "Trial cancellations and payment-method changes happen in Stripe so billing stays clean and self-serve."}
                   </p>
                 </>
               )}
             </div>
 
+            {!loadingSubscription && !billingProviderError && shopifyBilled && shopifyDisconnected && <p className="mt-3 text-sm">Reconnect your Shopify store to manage your plan. <a className="underline" href="/business/my-business#shopify-store-address">Reconnect Shopify</a></p>}
             <div className="mt-4 flex flex-wrap gap-3">
+              {loadingSubscription || billingProviderError ? null : shopifyBilled ? (
+                <a
+                  href="/business/choose-plan"
+                  className="inline-flex items-center rounded-full bg-[var(--primary)] px-4 py-2 text-xs font-medium text-[var(--primary-foreground)] hover:brightness-110"
+                >
+                  Change plan
+                </a>
+              ) : (<>
               <button
                 type="button"
                 onClick={handleManageSubscription}
@@ -499,6 +530,7 @@ export default function BusinessSettingsPage() {
                   Available after the first subscription checkout
                 </span>
               ) : null}
+              </>)}
             </div>
           </section>
         )}

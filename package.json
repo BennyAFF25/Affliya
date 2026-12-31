@@ -32,6 +32,7 @@
     "test:meta-campaign-configuration": "tsx scripts/meta-campaign-configuration.test.ts",
     "test:meta-launch-payload": "tsx scripts/meta-launch-payload.test.ts",
     "test:tracking-metrics": "tsx scripts/tracking-metrics.test.ts",
+    "test:preview-headless-visit": "node --import tsx scripts/preview-headless-visit.test.ts",
     "test:business-manage-campaigns-ui": "tsx scripts/business-manage-campaigns-ui.test.ts",
     "test:paid-campaign-banner": "tsx scripts/paid-campaign-resume-banner.test.ts",
     "test:inbox-conversations": "tsx scripts/inbox-conversations-mvp.test.ts",
@@ -72,6 +73,7 @@
     "test:woocommerce": "tsx scripts/woocommerce-integration.test.ts && tsx scripts/woocommerce-transport.test.ts",
     "test:qa-followups": "node --import tsx scripts/tracking-readiness-auth.test.ts && node --import tsx scripts/qa-followups-20261112.test.ts && node --import tsx scripts/tracking-readiness-real-client.test.ts && node --import tsx scripts/tracking-display-readiness.test.ts",
     "test:storage-policies": "node --import tsx scripts/storage-upload-policies.test.ts",
+    "test:shopify-billing": "node --import tsx scripts/shopify-billing.test.ts && node --import tsx scripts/shopify-fee-waiver.test.ts",
     "test:refund-terms-billing": "node --import tsx scripts/refund-terms-billing.test.ts"
   },
   "dependencies": {

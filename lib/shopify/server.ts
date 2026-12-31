@@ -24,7 +24,7 @@ export async function requireBusiness() {
   return { user, businessId: business.id as string, admin };
 }
 export function errorReason(error: unknown): string {
-  const allowed = ["unauthorized", "forbidden", "business_profile_required", "invalid_shop", "invalid_hmac", "invalid_state", "session_mismatch", "missing_code", "missing_scopes", "token_exchange", "shop_already_connected", "database", "configuration", "invalid_scopes_configuration", "pending_expired", "reauth_required"];
+  const allowed = ["unauthorized", "forbidden", "business_profile_required", "invalid_shop", "missing_shop", "invalid_hmac", "invalid_state", "session_mismatch", "missing_code", "missing_scopes", "token_exchange", "shop_already_connected", "database", "configuration", "invalid_scopes_configuration", "pending_expired", "reauth_required"];
   return error instanceof Error && allowed.includes(error.message) ? error.message : "connection_failed";
 }
 export function errorStatus(reason: string): number {
@@ -36,4 +36,12 @@ export function errorStatus(reason: string): number {
 export async function optionalBusiness() {
   try { return await requireBusiness(); }
   catch (error) { if (error instanceof Error && ["unauthorized", "forbidden", "business_profile_required"].includes(error.message)) return null; throw error; }
+}
+
+// Identify the flash owner even when the signed-in visitor is not an eligible business.
+export async function currentShopifyUserId(): Promise<string | null> {
+  const session = createRouteHandlerClient({ cookies });
+  const { data, error } = await session.auth.getUser();
+  if (error && error.name !== "AuthSessionMissingError") throw new Error("unauthorized");
+  return data.user?.id ?? null;
 }

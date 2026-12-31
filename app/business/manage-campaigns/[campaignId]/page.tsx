@@ -41,6 +41,8 @@ type CampaignStats = {
   addToCarts: number;
   conversions: number;
   revenue: number;
+  revenueCurrency?: string | null;
+  orders?: { orderId: string; amount: number | null; currency: string | null; createdAt: string }[];
 };
 
 type CampaignSeries = {
@@ -72,7 +74,8 @@ export default function BusinessCampaignDetailPage() {
   const [metaCurrency, setMetaCurrency] = useState<string>("AUD");
   const [syncingSpend, setSyncingSpend] = useState(false);
   const [syncSpendMsg, setSyncSpendMsg] = useState<string | null>(null);
-  const [offerInfo, setOfferInfo] = useState<{title?: string; commission?: number} | null>(null);
+  const [offerInfo, setOfferInfo] = useState<{title?: string; commission?: number; currency?: string | null} | null>(null);
+  const offerCurrency = offerInfo?.currency ? String(offerInfo.currency).toUpperCase() : null;
   const [emailModalOpen, setEmailModalOpen] = useState(false);
   const [affiliateUsername, setAffiliateUsername] = useState("Nettmark affiliate");
 
@@ -114,7 +117,7 @@ export default function BusinessCampaignDetailPage() {
         )
         .eq("id", campaignId)
         .eq("business_email", user.email as string)
-        .single();
+        .maybeSingle(); // Organic campaigns have no live_ads row; .single() returned 406 (PGRST116).
 
       if (metaRow && !metaError) {
 
@@ -238,11 +241,11 @@ export default function BusinessCampaignDetailPage() {
     }
     let mounted = true;
     (supabase as any).from("offers")
-      .select("title,commission")
+      .select("title,commission,currency")
       .eq("id", campaign.offer_id)
       .eq("business_email", user.email)
       .maybeSingle()
-      .then(({ data }: { data: {title?: string; commission?: number} | null }) => {
+      .then(({ data }: { data: {title?: string; commission?: number; currency?: string | null} | null }) => {
         if (mounted) setOfferInfo(data || null);
       });
     return () => { mounted = false; };
@@ -315,7 +318,7 @@ export default function BusinessCampaignDetailPage() {
         const resp = await (supabase as any)
           .from("campaign_tracking_events")
           .select(
-            "id, event_type, amount, created_at, offer_id, affiliate_id, campaign_id, user_agent",
+            "id, event_type, amount, currency, event_data, created_at, offer_id, affiliate_id, campaign_id, user_agent",
           )
           .eq("campaign_id", campaignId);
 
@@ -342,10 +345,12 @@ export default function BusinessCampaignDetailPage() {
           affiliate_id: string | null;
           campaign_id: string | null;
           user_agent?: string | null;
+          currency?: string | null;
+          event_data?: { currency?: string | null; order_id?: string | number | null } | null;
         }[] = rows || [];
 
         if (!mergedRows.length) {
-          setStats({ pageViews: 0, addToCarts: 0, conversions: 0, revenue: 0 });
+          setStats({ pageViews: 0, addToCarts: 0, conversions: 0, revenue: 0, revenueCurrency: offerCurrency, orders: [] });
           setSeries({
             labels: [],
             pageViews: [],
@@ -361,6 +366,9 @@ export default function BusinessCampaignDetailPage() {
         let addToCarts = 0;
         let conversions = 0;
         let revenue = 0;
+        // Currency of the tracked conversions (falls back to the offer currency); "MIXED" if they differ.
+        const revenueCurrencies = new Set<string>();
+        const orders: NonNullable<CampaignStats["orders"]> = [];
 
         for (const evt of mergedRows) {
           const t = (evt.event_type || "").toLowerCase();
@@ -384,10 +392,19 @@ export default function BusinessCampaignDetailPage() {
             if (typeof evt.amount === "number") {
               revenue += Number(evt.amount);
             }
+            const evtCurrency = String(evt.currency || evt.event_data?.currency || offerCurrency || "").toUpperCase();
+            if (evtCurrency) revenueCurrencies.add(evtCurrency);
+            const orderId = evt.event_data?.order_id;
+            if (orderId != null && String(orderId).trim()) {
+              orders.push({ orderId: String(orderId), amount: typeof evt.amount === "number" ? evt.amount : null,
+                currency: evtCurrency || null, createdAt: evt.created_at });
+            }
           }
         }
 
-        setStats({ pageViews, addToCarts, conversions, revenue });
+        orders.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+        const revenueCurrency = revenueCurrencies.size > 1 ? "MIXED" : [...revenueCurrencies][0] || offerCurrency;
+        setStats({ pageViews, addToCarts, conversions, revenue, revenueCurrency, orders });
 
         // 4) Build simple last-7-days series for chart from the same rows
         const labels = buildLast7DaysLabels();
@@ -447,7 +464,7 @@ export default function BusinessCampaignDetailPage() {
     };
 
     fetchStats();
-  }, [campaignId, user?.email, campaign?.meta_source]);
+  }, [campaignId, user?.email, campaign?.meta_source, offerCurrency]);
 
   const handleSyncSpend = async () => {
     if (!campaign || campaign.meta_source !== "meta") return;
@@ -663,6 +680,8 @@ export default function BusinessCampaignDetailPage() {
         stats={{ clicks: stats?.pageViews || 0, carts: stats?.addToCarts || 0, conversions: stats?.conversions || 0 }}
         trend={{ labels: series.labels, carts: series.addToCarts, conversions: series.conversions }}
         businessRevenue={stats?.revenue || 0}
+        businessRevenueCurrency={stats?.revenueCurrency ?? offerCurrency}
+        businessOrders={stats?.orders || []}
         businessAffiliate={affiliateUsername}
         businessCanPause={businessCanPause}
         businessPauseLoading={updating}

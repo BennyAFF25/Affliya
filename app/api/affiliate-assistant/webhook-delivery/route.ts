@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
+import { recoverShopifyWebhookEvents } from "../../../../lib/shopify/webhook-worker";
 import { createServerSupabaseClient } from "../../../../utils/businessSubscriptions";
 import { deliverPendingAffiliateWebhookEvents } from "../../../../utils/affiliateAssistantWebhook";
 
@@ -23,6 +24,11 @@ export async function GET(req: Request) {
   if (!cronAuthorized(req)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+
+  after(async () => {
+    try { await recoverShopifyWebhookEvents(); }
+    catch { console.error("Shopify webhook recovery failed"); }
+  });
 
   try {
     const supabase = createServerSupabaseClient();

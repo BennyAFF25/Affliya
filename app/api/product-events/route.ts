@@ -49,7 +49,8 @@ export async function POST(req: Request) {
     } = await supabase.auth.getUser();
 
     if (authError || !user?.email) {
-      return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+      // Analytics is best effort: a beacon sent during sign-out has no session. Drop it quietly.
+      return new NextResponse(null, { status: 204 });
     }
 
     const body = await req.json().catch(() => null);

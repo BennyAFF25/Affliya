@@ -47,6 +47,11 @@ export function createSignupHandler(deps: { limit: AuthLimiter; client: () => Re
         emailRedirectTo: redirect.href,
         data: { role, username, ...(role === 'business' ? { business_plan_first_v2: true } : {}) },
       } });
+      if (error) {
+        // Log only diagnostic identifiers, never the email, password, or raw Supabase message.
+        const code = typeof error.code === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(error.code) ? error.code : 'unknown';
+        console.error('[signup] Supabase signup failed', { code, status: typeof error.status === 'number' ? error.status : null });
+      }
       // Record evidence for real new identities only (Supabase returns an empty identities list for existing emails).
       const newUserId = !error && data?.user?.id && (data.user.identities?.length ?? 1) > 0 ? data.user.id : null;
       if (termsV2 && newUserId) {
@@ -55,6 +60,7 @@ export function createSignupHandler(deps: { limit: AuthLimiter; client: () => Re
       }
       return authJson(error ? { error: 'Unable to create an account. Please check your details, or try signing in or resetting your password.' } : { data }, error ? 400 : 200);
     } catch {
+      console.error('[signup] Supabase signup failed', { code: 'unexpected_exception', status: null });
       return authJson({ error: 'Unable to create an account. Please check your details, or try signing in or resetting your password.' }, 400);
     }
   };

@@ -1,0 +1,44 @@
+import assert from 'node:assert/strict';
+import { flashForUser, readShopifyFlash, setShopifyErrorFlash, validAppStoreListing } from '../lib/shopify/error-flash';
+import { formatSubscriptionStatus } from '../utils/subscriptionStatusLabel';
+import { normalizeShopInput } from '../lib/shopify/shop-domain';
+
+async function main() {
+  process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "mock-key";
+  const { signOutSession } = await import("../utils/supabase/signOut");
+  let cookie = '';
+  const response = { cookies: { set(_name: string, value: string) { cookie = value; } } };
+  const url = new URL('https://example.test/?shopify_error=missing_scopes');
+  setShopifyErrorFlash(response, url, true, 'nettmark', 'user-a');
+  const owned = readShopifyFlash(cookie);
+  assert.equal(flashForUser(owned, 'user-a')?.code, 'missing_scopes');
+  assert.equal(flashForUser(owned, 'user-b'), null);
+  assert.equal(flashForUser(owned, null), null);
+  assert.equal(readShopifyFlash('nettmark%3Amissing_scopes'), null);
+  setShopifyErrorFlash(response, url, true, 'app_store', null);
+  const claimed = flashForUser(readShopifyFlash(cookie), 'user-a');
+  assert.equal(claimed?.owner, 'user-a');
+  assert.equal(flashForUser(claimed, 'user-b'), null);
+  assert.equal(readShopifyFlash(encodeURIComponent(JSON.stringify(claimed)))?.owner, 'user-a');
+  setShopifyErrorFlash(response, url, true, "app_store", "user-a", "demo.myshopify.com", true);
+  assert.equal(readShopifyFlash(cookie)?.retryShop, "demo.myshopify.com");
+  assert.equal(readShopifyFlash(cookie)?.listingAvailable, true);
+  setShopifyErrorFlash(response, url, true, "app_store", null, "demo.myshopify.com");
+  assert.equal(readShopifyFlash(cookie)?.retryShop, null);
+  assert.equal(validAppStoreListing("https://apps.shopify.com/nettmark"), true);
+  assert.equal(validAppStoreListing("https://apps.shopify.com.evil.test/nettmark"), false);
+  const writes: string[] = [];
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { set cookie(value: string) { writes.push(value); } } });
+  const auth = { stopAutoRefresh() {}, startAutoRefresh() {}, async signOut() { return { error: null }; } };
+  await signOutSession({ auth } as never);
+  assert.ok(writes.some(value => value.startsWith('shopify_error_flash=') && value.includes('Max-Age=0')));
+  assert.ok(writes.some(value => value.startsWith('shopify_flow=') && value.includes('Max-Age=0')));
+  delete (globalThis as { document?: unknown }).document;
+  assert.equal(formatSubscriptionStatus('subscription_cancelled', true), 'Free');
+  assert.equal(formatSubscriptionStatus('subscription_cancelled', false), 'Canceled');
+  for (const [status, label] of [['subscription_active', 'Active'], ['subscription_trialing', 'Trial active'], ['subscription_past_due', 'Past due']]) assert.equal(formatSubscriptionStatus(status, true), label);
+  assert.equal(normalizeShopInput('https://admin.shopify.com/store/example'), 'example.myshopify.com');
+  console.log('shopify QA isolation: mock tests passed');
+}
+void main();

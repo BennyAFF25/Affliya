@@ -1,4 +1,24 @@
 import { env, hasRequiredScopes, validShop } from "./security";
+import { adminTokenRefresh } from "./adminTokenContext";
+
+// Shared Admin GraphQL transport; callers classify API/user errors without logging bodies.
+export async function adminGraphql(shop: string, token: string, query: string, variables: Record<string, unknown> = {}, request = fetch, failure = 'admin_api_failed') {
+  const version = process.env.SHOPIFY_API_VERSION?.trim() || '2026-10';
+  if (!validShop(shop) || !/^\d{4}-\d{2}$/.test(version)) throw new Error('configuration');
+  const send = (accessToken: string) => request(`https://${shop}/admin/api/${version}/graphql.json`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Shopify-Access-Token': accessToken },
+    body: JSON.stringify({ query, variables }), signal: AbortSignal.timeout(15000), redirect: 'error', cache: 'no-store',
+  });
+  let response = await send(token);
+  const refresher = response.status === 401 ? adminTokenRefresh(shop) : undefined;
+  if (refresher) {
+    // Token rejected before its stored expiry: refresh once with the stored refresh token and retry.
+    console.warn('[shopify] Admin API rejected access token; refreshing once', { shop });
+    response = await send(await refresher.refresh(token));
+  }
+  if (!response.ok) throw new Error(failure);
+  return response.json();
+}
 
 export async function exchangeToken(shop: string, code: string, required: string[], request = fetch) {
   if (!validShop(shop)) throw new Error("invalid_shop");
@@ -43,30 +63,33 @@ export function protectedCallbackUrl(callback: string, environment: NodeJS.Proce
 }
 
 export async function registerWebhooks(shop: string, token: string, base: string, request = fetch, environment: NodeJS.ProcessEnv | Record<string, string | undefined> = process.env): Promise<void> {
-  const version = process.env.SHOPIFY_API_VERSION?.trim() || "2026-10";
-  if (!validShop(shop) || !/^\d{4}-\d{2}$/.test(version)) throw new Error("configuration");
-  const response = await request(`https://${shop}/admin/api/${version}/graphql.json`, {
-    method: "POST", headers: { "Content-Type": "application/json", "X-Shopify-Access-Token": token },
-    body: JSON.stringify({
-      query: `mutation RegisterUninstall($subscription: WebhookSubscriptionInput!) { webhookSubscriptionCreate(topic: APP_UNINSTALLED, webhookSubscription: $subscription) { webhookSubscription { id } userErrors { field message } } }`,
-      variables: { subscription: { uri: webhookCallbackUrl(base, environment), format: "JSON" } },
-    }), signal: AbortSignal.timeout(15000), redirect: "error", cache: "no-store",
-  });
-  if (!response.ok) throw new Error("webhook_registration");
-  const data = await response.json();
-  const result = data.data?.webhookSubscriptionCreate;
-  if (data.errors?.length || result?.userErrors?.length || !result?.webhookSubscription?.id) throw new Error("webhook_registration");
+  // Both topics are registered per shop (the legacy install flow rejects app-level topic subscriptions in the TOML).
+  // A failure on one topic (e.g. already registered) must not skip the other.
+  let failed = false;
+  for (const topic of ['APP_UNINSTALLED', 'APP_SUBSCRIPTIONS_UPDATE']) {
+    try {
+      const data = await adminGraphql(shop, token,
+        `mutation RegisterWebhook($subscription: WebhookSubscriptionInput!) { webhookSubscriptionCreate(topic: ${topic}, webhookSubscription: $subscription) { webhookSubscription { id } userErrors { field message } } }`,
+        { subscription: { uri: webhookCallbackUrl(base, environment), format: "JSON" } }, request, 'webhook_registration');
+      const result = data.data?.webhookSubscriptionCreate;
+      if (data.errors?.length || result?.userErrors?.length || !result?.webhookSubscription?.id) failed = true;
+    } catch { failed = true; }
+  }
+  if (failed) throw new Error("webhook_registration");
 }
 
 export async function revokeAccess(shop: string, token: string, request = fetch): Promise<void> {
   if (!validShop(shop)) throw new Error("invalid_shop");
   const version = process.env.SHOPIFY_API_VERSION?.trim() || "2026-10";
   if (!/^\d{4}-\d{2}$/.test(version)) throw new Error("configuration");
-  const response = await request(`https://${shop}/admin/api/${version}/graphql.json`, {
-    method: "POST", headers: { "Content-Type": "application/json", "X-Shopify-Access-Token": token },
+  const send = (accessToken: string) => request(`https://${shop}/admin/api/${version}/graphql.json`, {
+    method: "POST", headers: { "Content-Type": "application/json", "X-Shopify-Access-Token": accessToken },
     body: JSON.stringify({ query: "mutation NettmarkUninstall { appUninstall { app { id } userErrors { field message } } }" }),
     signal: AbortSignal.timeout(15000), redirect: "error", cache: "no-store",
   });
+  let response = await send(token);
+  const refresher = response.status === 401 ? adminTokenRefresh(shop) : undefined;
+  if (refresher) response = await send(await refresher.refresh(token));
   if (!response.ok) throw new Error("revoke_access");
   const data = await response.json();
   if (data.errors?.length || !data.data?.appUninstall || data.data.appUninstall.userErrors?.length) throw new Error("revoke_access");

@@ -1,5 +1,5 @@
 "use client";
-import { businessContinuationDestination } from "../../../utils/safeBusinessReturnTo";
+import { businessContinuationDestination, safeBusinessReturnTo } from "../../../utils/safeBusinessReturnTo";
 import React, { useEffect, useRef, useState } from "react";
 import { resolveBusinessPlanChoice } from "../../../utils/businessPlanChoice";
 import { useRouter } from "next/navigation";
@@ -25,6 +25,7 @@ export default function ChooseBusinessPlanPage() {
   const [context, setContext] = useState<BusinessContinuationContext | null>(null);
   const [busy, setBusy] = useState<"free" | "growth" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [reconnectShop, setReconnectShop] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const [returnPending, setReturnPending] = useState(false);
   const viewed = useRef<string | null>(null);
@@ -35,7 +36,9 @@ export default function ChooseBusinessPlanPage() {
   const resumeSubscription = context?.trialEligible === false;
   const termsV2 = termsV2Enabled();
   const [termsChecked, setTermsChecked] = useState(false);
-  const growthTerms = termsV2 && context && context.trialEligible !== null ? growthTermsInput(context, context.trialEligible) : null;
+  // Terms v2 trial/refund wording is written for Stripe card billing, so Shopify-billed brands skip it:
+  // they approve the charge on Shopify's own approval screen (and Shopify handles refunds).
+  const growthTerms = termsV2 && context && context.billingProvider !== "shopify" && context.trialEligible !== null ? growthTermsInput(context, context.trialEligible) : null;
 
   useEffect(() => {
     if (isLoading) return;
@@ -45,10 +48,18 @@ export default function ChooseBusinessPlanPage() {
     setError(null);
     void (async () => {
       try {
+        // A pending Shopify install is attached to this account before any plan screen (never show the Stripe card plan first).
+        const gate = await fetch("/api/business-subscription/plan-step-status", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+        if (gate?.shopifyPending === true) { window.location.replace("/business/shopify/complete"); return; }
         const response = await fetch("/api/business-subscription/trial-eligibility", { cache: "no-store" });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || "Could not load Growth details.");
         if (cancelled) return;
+        // Safety net: a pending Shopify install is always completed before the plan choice is shown.
+        if (safeBusinessReturnTo(new URLSearchParams(window.location.search).get("next"))?.split("?")[0] === "/business/shopify/complete") {
+          window.location.replace("/business/shopify/complete");
+          return;
+        }
         setBusinessId(result.businessId);
         setContext(result);
         if (result.planFirst && result.planSelectionComplete &&
@@ -98,27 +109,35 @@ export default function ChooseBusinessPlanPage() {
     return () => { cancelled = true; if (timer) clearTimeout(timer); };
   }, [businessId, context, router]);
 
+  // Coming back from a Shopify/Stripe approval page (browser Back, bfcache) must not leave the buttons stuck on "Opening…".
+  useEffect(() => {
+    const reset = (event: PageTransitionEvent) => { if (event.persisted) setBusy(null); };
+    window.addEventListener("pageshow", reset);
+    return () => window.removeEventListener("pageshow", reset);
+  }, []);
+
   const chooseFree = async () => {
     if (busy || returnPending) return;
-    setBusy("free"); setError(null);
+    setBusy("free"); setError(null); setReconnectShop(null);
     try {
-      const response = await fetch("/api/business-subscription/choose-free", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ businessId, attribution: getAttributionFromWindow() }) });
-      if (!response.ok) throw new Error("Could not select Free. Please retry.");
+      const response = await fetch(context?.billingProvider === "shopify" ? "/api/shopify/billing" : "/api/business-subscription/choose-free", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ businessId, plan: "free", attribution: getAttributionFromWindow() }) });
+      if (!response.ok) { const result = await response.json().catch(() => ({})); if (result.code === "reconnect_required" && typeof result.shop === "string") setReconnectShop(result.shop); throw new Error(result.error || "Could not select Free. Please retry."); }
       continueTo(context?.planFirst && !context.offerId ? "/onboarding/for-business" : "/business/my-business");
     } catch (err) { setError(err instanceof Error ? err.message : "Could not select Free."); setBusy(null); }
   };
   const chooseGrowth = async (consent?: GrowthConsent) => {
     if (!businessId || busy || returnPending || !context?.price || context.trialEligible === null) return;
-    if (termsV2 && !consent) { setError("Please tick the box to confirm the trial and subscription terms."); return; }
-    setBusy("growth"); setError(null);
+    if (termsV2 && context.billingProvider !== "shopify" && !consent) { setError("Please tick the box to confirm the trial and subscription terms."); return; }
+    setBusy("growth"); setError(null); setReconnectShop(null);
     void logProductEvent({ eventType: "plan_growth_clicked", actorRole: "business", offerId: context.offerId, meta: { source: "plan_choice", intended_action: resumeSubscription ? "paid_subscription" : "free_trial", ...getAttributionFromWindow() } });
     try {
       // Terms v2: the acceptance is recorded server-side before checkout can be created.
       const termsAcceptanceId = consent ? await recordTermsAcceptance({ context: consent.context, businessId, summaryShown: consent.summaryShown }) : null;
-      const response = await fetch("/api/business-subscription/create-checkout-session", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ businessId, termsAcceptanceId, returnTo: businessContinuationDestination("/business/choose-plan", new URLSearchParams(window.location.search).get("next")), requireTrial: !resumeSubscription, intendedAction: resumeSubscription ? "continue_growth_subscription" : "start_growth_trial", attribution: getAttributionFromWindow() }) });
-      const result = await response.json();
-      if (result.status === "already_subscribed" || result.status === "grandfathered") { continueTo(context?.planFirst && !context.offerId ? "/onboarding/for-business" : "/business/my-business"); return; }
+      const response = await fetch(context?.billingProvider === "shopify" ? "/api/shopify/billing" : "/api/business-subscription/create-checkout-session", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ businessId, termsAcceptanceId, plan: "growth", returnTo: businessContinuationDestination("/business/choose-plan", new URLSearchParams(window.location.search).get("next")), requireTrial: !resumeSubscription, intendedAction: resumeSubscription ? "continue_growth_subscription" : "start_growth_trial", attribution: getAttributionFromWindow() }) });
+      const result = await response.json().catch(() => ({}));
+      if (result.ok || result.status === "already_subscribed" || result.status === "grandfathered") { continueTo(context?.planFirst && !context.offerId ? "/onboarding/for-business" : "/business/my-business"); return; }
+      if (result.code === "reconnect_required" && typeof result.shop === "string") setReconnectShop(result.shop);
       if (!response.ok || !result.url) throw new Error(result.error || result.message || "Could not start checkout.");
       window.location.assign(result.url);
     } catch (err) { setError(err instanceof Error ? err.message : "Could not start checkout."); setBusy(null); }
@@ -126,7 +145,7 @@ export default function ChooseBusinessPlanPage() {
   const signOut = <a href="/logout" className="inline-flex min-h-11 items-center px-4 text-sm underline">Sign out</a>;
   if (returnPending) return <main className="min-h-screen p-6"><p role="status">Confirming your checkout… Your offer is saved.</p>{signOut}</main>;
   if (!context) return <main className="min-h-screen p-6"><p role={error ? "alert" : "status"}>{error || "Step 2 of 3 · Preparing your plan choices…"}</p><p className="mt-3 text-sm">Verifying your business and current Growth pricing. Free remains available once verification completes.</p>{signOut}{error && <button className="mt-4 min-h-11 rounded-full border px-5" onClick={() => setReload(n => n + 1)}>Retry</button>}</main>;
-  if (context.treatment && context.trialEligible !== false) return <><div className="bg-[#0f0f0f] text-white">{signOut}</div><BusinessTrialFirstContinuation selectedPlan={selectedPlan} context={context} busy={busy} error={error} onGrowth={(consent) => void chooseGrowth(consent)} onFree={() => void chooseFree()} onRetry={() => setReload(n => n + 1)} /></>;
+  if (context.treatment && context.trialEligible !== false) return <><div className="bg-[#0f0f0f] text-white">{signOut}</div><BusinessTrialFirstContinuation selectedPlan={selectedPlan} context={context} busy={busy} error={error} reconnectShop={reconnectShop} onGrowth={(consent) => void chooseGrowth(consent)} onFree={() => void chooseFree()} onRetry={() => setReload(n => n + 1)} /></>;
   return (
     <main className="relative min-h-screen overflow-hidden bg-[#121212] px-4 py-10 text-[#f5f7f8] sm:px-6 lg:px-8">
       <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
@@ -255,12 +274,14 @@ export default function ChooseBusinessPlanPage() {
                     : growthTerms ? `Start ${context?.trialDays || 14}-day free trial (card required)` : "Start my affiliate-funded launch, 14 days free"}
               </span>
             </button>
-            {!growthTerms && <p className="relative mt-3 text-center text-[11px] text-[#7d858d]">
-              {resumeSubscription
+            {(context?.billingProvider === "shopify" || !growthTerms) && <p className="relative mt-3 text-center text-[11px] text-[#7d858d]">
+              {context?.billingProvider === "shopify"
+                ? `Billed through Shopify: ${context.price?.formatted || "Growth"} every 30 days${resumeSubscription ? "" : " after your 14-day trial"}. Shopify confirms the final amount and currency. Cancel or switch to Free here anytime.`
+                : resumeSubscription
                 ? `Continue at ${context?.price?.formatted || "the verified checkout price"}/${context?.price ? growthPricePeriod(context.price) : "billing period"}. Cancel anytime.`
                 : "A$49/mo after day 14 only if you stay. Card required."}
             </p>}
-            <p className="relative mt-2 text-center text-[11px] text-[#7d858d]">We ask for a card to keep fake brands out, so affiliates can trust every offer.</p>
+            {context?.billingProvider !== "shopify" && <p className="relative mt-2 text-center text-[11px] text-[#7d858d]">We ask for a card to keep fake brands out, so affiliates can trust every offer.</p>}
           </section>
         </div>
 
@@ -301,10 +322,13 @@ export default function ChooseBusinessPlanPage() {
         {error && (
           <p className="plan-enter mt-5 text-center text-sm text-red-400" role="alert">
             {error}
+            {reconnectShop && <a className="ml-2 underline" href={`/api/shopify/install?origin=nettmark&shop=${encodeURIComponent(reconnectShop)}`}>Reconnect</a>}
           </p>
         )}
       </div>
 
+      {/* styled-jsx is supplied by Next.js. */}
+      {/* eslint-disable-next-line react/no-unknown-property */}
       <style jsx>{`
         .plan-orb {
           position: absolute;

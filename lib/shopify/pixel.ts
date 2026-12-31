@@ -1,16 +1,8 @@
-import { protectedCallbackUrl } from './admin';
-import { validShop } from './security';
+import { protectedCallbackUrl, adminGraphql } from './admin';
 
 type PixelResult = { pixel_id: string | null; pixel_status: 'active' | 'error'; pixel_error: string | null; pixel_updated_at: string };
 export async function pixelGraphql(shop: string, token: string, query: string, variables: Record<string, unknown> = {}, request = fetch) {
-  const version = process.env.SHOPIFY_API_VERSION?.trim() || '2026-10';
-  if (!validShop(shop) || !/^\d{4}-\d{2}$/.test(version)) throw new Error('configuration');
-  const response = await request(`https://${shop}/admin/api/${version}/graphql.json`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Shopify-Access-Token': token },
-    body: JSON.stringify({ query, variables }), signal: AbortSignal.timeout(15000), redirect: 'error', cache: 'no-store',
-  });
-  if (!response.ok) throw new Error('pixel_api_failed');
-  const result = await response.json();
+  const result = await adminGraphql(shop, token, query, variables, request, 'pixel_api_failed');
   if (result.errors?.length) {
     // Inspect solely to classify; never persist Shopify error messages or bodies.
     if (result.errors.some((e: { message?: string }) => /no web pixel was found/i.test(e.message || ''))) throw new Error('pixel_not_found');
@@ -27,14 +19,21 @@ export async function activatePixel(shop: string, token: string, base: string, r
   const pixel_updated_at = new Date().toISOString();
   let pixel_id: string | null = null;
   try {
-    pixel_id = await readPixel(shop, token, request);
-    const action = pixel_id ? 'webPixelUpdate' : 'webPixelCreate';
     const settings = JSON.stringify({ shopKey: shop, ingestUrl: protectedCallbackUrl(`${base}/api/shopify/pixel-events`) });
-    const data = await pixelGraphql(shop, token, pixel_id
-      ? 'mutation NettmarkPixel($id: ID!, $pixel: WebPixelInput!) { webPixelUpdate(id: $id, webPixel: $pixel) { webPixel { id } userErrors { code message } } }'
-      : 'mutation NettmarkPixel($pixel: WebPixelInput!) { webPixelCreate(webPixel: $pixel) { webPixel { id } userErrors { code message } } }',
-    pixel_id ? { id: pixel_id, pixel: { settings } } : { pixel: { settings } }, request);
-    const result = data?.[action];
+    const created = await pixelGraphql(shop, token,
+      'mutation NettmarkPixel($pixel: WebPixelInput!) { webPixelCreate(webPixel: $pixel) { webPixel { id } userErrors { code message } } }',
+      { pixel: { settings } }, request);
+    let result = created?.webPixelCreate;
+    if (result?.userErrors?.length) {
+      // A failed lookup must retain the original create error classification.
+      try { pixel_id = await readPixel(shop, token, request); } catch { /* classify the create error below */ }
+    }
+    if (pixel_id) {
+      const updated = await pixelGraphql(shop, token,
+        'mutation NettmarkPixel($id: ID!, $pixel: WebPixelInput!) { webPixelUpdate(id: $id, webPixel: $pixel) { webPixel { id } userErrors { code message } } }',
+        { id: pixel_id, pixel: { settings } }, request);
+      result = updated?.webPixelUpdate;
+    }
     if (result?.userErrors?.length) {
       const missing = result.userErrors.some((e: { code?: string; message?: string }) => /extension|not deployed|not found/i.test(`${e.code} ${e.message}`));
       throw new Error(missing ? 'extension_not_deployed' : 'pixel_activation_failed');

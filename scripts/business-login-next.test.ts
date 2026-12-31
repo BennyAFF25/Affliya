@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { safeBusinessReturnTo, businessContinuationDestination } from '../utils/safeBusinessReturnTo';
-import { businessLoginDestination } from '../utils/businessLoginDestination';
+import { businessLoginDestination, SHOPIFY_COMPLETE_PATH } from '../utils/businessLoginDestination';
 
 // Execute the actual page callbacks with browser/session dependencies stubbed.
 function pageCallback(path: string, name: string) {
@@ -57,7 +57,7 @@ async function run() {
     let resolveSession!: () => void;
     const sessionReady = new Promise<void>(resolve => { resolveSession = resolve; });
     const cleanup = runInNewContext(existingSessionEffect, {
-      window: { location: { search } }, URLSearchParams, safeBusinessReturnTo,
+      window: { location: { search, assign: (path: string) => routes.push(path) } }, URLSearchParams, safeBusinessReturnTo, SHOPIFY_COMPLETE_PATH,
       setCheckingSession: (value: boolean) => { checkingSession = value; loadingUpdates.push(value); },
       setReturnTo: () => {}, setError: (error: string) => errors.push(error),
       supabase: { auth: { getSession: async () => { await sessionReady; if (failAt === 'session') throw new Error('session failed'); return { data: { session: role === null ? null : { user: { id: 'user-id' } } } }; } } },
@@ -88,6 +88,12 @@ async function run() {
         else assert.equal(result, next);
         if (required || !onboardingCompleted) assert.equal(url.searchParams.get('next'), next);
       }
+    }
+    // A pending Shopify install is finished before ANY plan gate, so Shopify brands never see the Stripe card screen.
+    for (const required of [true, false]) {
+      globalThis.fetch = async () => Response.json({ required, onboardingCompleted: false });
+      assert.equal(await businessLoginDestination('/business/shopify/complete'), '/business/shopify/complete');
+      assert.deepEqual((await checkExistingSession('?next=' + encodeURIComponent('/business/shopify/complete'), 'business')).routes, ['/business/shopify/complete']);
     }
     globalThis.fetch = async () => Response.json({ required: false, onboardingCompleted: true });
     assert.equal(await businessLoginDestination('//evil.test'), '/business/dashboard');

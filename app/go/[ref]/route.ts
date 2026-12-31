@@ -3,7 +3,7 @@ import { cookies } from "next/headers";
 import { createRouteHandlerClient } from "@supabase/auth-helpers-nextjs";
 import { isOwnerPreview } from "../../../utils/tracking/ownerPreview";
 import { isUuid } from "../../../utils/tracking/campaignIdentity";
-import { isLikelyAutomatedVisit } from "../../../utils/tracking/visitMetrics";
+import { isLikelyAutomatedVisit, isPreviewHeadlessLandingVisit } from "../../../utils/tracking/visitMetrics";
 // app/go/[ref]/route.ts
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
@@ -318,17 +318,63 @@ export async function GET(request: NextRequest, context: any) {
   console.log("[go/ref] Click context:", { referer, userAgent, ipAddress });
 
   const automated = isLikelyAutomatedVisit(userAgent) || request.headers.get("purpose") === "prefetch" || request.headers.get("sec-purpose")?.includes("prefetch");
-  if (!automated) await supabaseAdmin.from("clicks").insert([
-    {
-      offer_id: offerId,
-      affiliate_id: affiliateId,
-      ref_code: ref,
-      ip_address: ipAddress,
-      campaign_type: campaignType,
-      platform_violation: false,
-      campaign_id: canonicalCampaignId || campaignId,
-    },
-  ]);
+  // Shopify stores have no Nettmark tracker script, and the Shopify pixel only sends purchases, so a /go
+  // redirect to a connected Shopify store is recorded as an unverified landing visit for the campaign.
+  const countShopifyLandingVisit = !automated || (
+    isPreviewHeadlessLandingVisit(userAgent) &&
+    request.headers.get("purpose") !== "prefetch" &&
+    !request.headers.get("sec-purpose")?.includes("prefetch")
+  );
+  if (countShopifyLandingVisit && offerId && (canonicalCampaignId || campaignId)) {
+    try {
+      const { data: offerOwner } = await supabaseAdmin.from("offers").select("business_email").eq("id", offerId).maybeSingle();
+      const ownerEmail = String(offerOwner?.business_email || "").trim();
+      if (ownerEmail) {
+        const { data: owner } = await supabaseAdmin.from("business_profiles").select("id").ilike("business_email", ownerEmail).limit(1).maybeSingle();
+        if (owner?.id) {
+          const { data: shopifyStore } = await supabaseAdmin.from("shopify_stores").select("id")
+            .eq("business_id", owner.id).eq("status", "connected").limit(1).maybeSingle();
+          if (shopifyStore?.id) {
+            const { error: visitError } = await supabaseAdmin.from("campaign_tracking_events").insert({
+              event_type: "page_view",
+              affiliate_id: affiliateId,
+              campaign_id: canonicalCampaignId || campaignId,
+              offer_id: offerId,
+              business_id: owner.id,
+              event_data: { source: "nettmark_go", platform: "shopify" },
+            });
+            if (visitError) console.warn("[go/ref] Shopify landing visit not recorded", { code: visitError.code });
+          }
+        }
+      }
+    } catch {
+      console.warn("[go/ref] Shopify landing visit lookup failed");
+    }
+  }
+
+  if (!automated) {
+    try {
+      // clicks.affiliate_id is a UUID; affiliateId above is the resolved affiliate email.
+      const click = {
+        offer_id: offerId,
+        affiliate_id: affiliateProfile.id,
+        ref_code: ref,
+        ip_address: ipAddress,
+        campaign_type: campaignType,
+        campaign_id: canonicalCampaignId || campaignId,
+      };
+      let { error: clickError } = await supabaseAdmin.from("clicks").insert([{ ...click, platform_violation: false }]);
+      // Some databases no longer have the legacy platform_violation column.
+      if (clickError && (clickError.code === "PGRST204" || clickError.code === "42703") &&
+          clickError.message?.includes("platform_violation")) {
+        ({ error: clickError } = await supabaseAdmin.from("clicks").insert([click]));
+      }
+      if (clickError) console.warn("[go/ref] Click not recorded", { code: clickError.code });
+    } catch {
+      // Click logging must not prevent the redirect.
+      console.warn("[go/ref] Click not recorded");
+    }
+  }
 
   // --------------------------------------------------
   // 5. Build redirect URL (same pattern as organic)

@@ -12,6 +12,8 @@ const errors: Record<string,string> = {
 export default function WooCommerceConnectCard() {
   const router = useRouter();
   const [stores,setStores] = useState<Store[]>([]), [storeUrl,setStoreUrl] = useState(''), [busy,setBusy] = useState(false), [message,setMessage] = useState(''), [loaded,setLoaded] = useState(false);
+  const [touched, setTouched] = useState(false), [submitted, setSubmitted] = useState(false);
+  let validUrl = false; try { const url = new URL(storeUrl); validUrl = url.protocol === 'https:' || (process.env.NODE_ENV === 'development' && url.protocol === 'http:' && url.hostname === 'localhost'); } catch { /* Invalid until entered. */ }
   const refresh = useCallback(async () => {
     const response = await fetch('/api/woocommerce/status', { cache: 'no-store' }); const data = await response.json();
     if (!response.ok) throw new Error(data.error); setStores(data.stores || []); setLoaded(true);
@@ -56,8 +58,9 @@ export default function WooCommerceConnectCard() {
       <p>Last order received: {store.last_event_at ? new Date(store.last_event_at).toLocaleString() : 'None yet'}</p>
       <button disabled={busy} type="button" onClick={() => void act('disconnect',store)} className="min-h-10 rounded-full border border-white/10 px-4 font-semibold disabled:opacity-50">Disconnect</button>
     </div>)}
-    <form className="mt-4 space-y-3" onSubmit={event => { event.preventDefault(); void act('connect'); }}>
-      <label className="block text-xs text-slate-300">Store URL<input required type="url" value={storeUrl} onChange={event => setStoreUrl(event.target.value)} placeholder="https://your-store.com" className="mt-2 min-h-10 w-full rounded-xl border border-white/10 bg-black/20 px-3 text-sm text-white" /></label>
+    <form noValidate className="mt-4 space-y-3" onSubmit={event => { event.preventDefault(); setSubmitted(true); if (validUrl) void act('connect'); }}>
+      <label className="block text-xs text-slate-300">Store URL<input type="text" inputMode="url" value={storeUrl} onBlur={() => setTouched(true)} aria-invalid={(touched || submitted) && !validUrl} onChange={event => setStoreUrl(event.target.value)} placeholder="https://your-store.com" className={`mt-2 min-h-10 w-full rounded-xl border bg-black/20 px-3 text-sm text-white ${(touched || submitted) && !validUrl ? "border-red-500" : "border-white/10"}`} /></label>
+      {(touched || submitted) && !validUrl && <p role="alert" className="text-xs text-red-400">Enter a valid HTTPS store URL.</p>}
       <button disabled={busy || !loaded} className="min-h-10 w-full rounded-full bg-[#00C2CB] px-4 text-xs font-bold text-black disabled:opacity-50">{busy ? 'Connecting…' : 'Connect WooCommerce'}</button>
     </form>
     {message && <p role="status" className="mt-3 text-xs leading-5 text-slate-300">{message}</p>}
