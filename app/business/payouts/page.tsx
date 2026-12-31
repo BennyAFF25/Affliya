@@ -99,6 +99,8 @@ function getSettlementBlockReason(payout: WPayout, hasStripe: boolean) {
 
 export default function BusinessPayoutsPage() {
   const [businessPayoutFeeBps, setBusinessPayoutFeeBps] = useState<number | null>(null);
+  // Until the fee summary has loaded, show a neutral loading line instead of "Fee estimate unavailable".
+  const [businessPayoutFeeLoaded, setBusinessPayoutFeeLoaded] = useState(false);
   const [email, setEmail] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [payouts, setPayouts] = useState<WPayout[]>([]);
@@ -151,6 +153,7 @@ export default function BusinessPayoutsPage() {
       const userEmail = user?.email ?? null;
       setEmail(userEmail);
       if (!userEmail) {
+        setBusinessPayoutFeeLoaded(true);
         setLoading(false);
         return;
       }
@@ -163,6 +166,7 @@ export default function BusinessPayoutsPage() {
 
       if (error) {
         console.error("[payouts.load] error", error);
+        setBusinessPayoutFeeLoaded(true);
         setLoading(false);
         return;
       }
@@ -203,6 +207,7 @@ export default function BusinessPayoutsPage() {
           if (summary.adSpendSummary) setAdSpendSummary(summary.adSpendSummary);
         }
       } catch { /* Optional summary must not prevent commission history loading. */ }
+      setBusinessPayoutFeeLoaded(true);
 
       const offerIds = Array.from(
         new Set(rows.map((r) => r.offer_id).filter(Boolean)),
@@ -442,7 +447,7 @@ export default function BusinessPayoutsPage() {
                 your payment history.
               </p>
               <p className="mt-2 text-xs text-[var(--muted-foreground)]">
-                {businessPayoutFeeBps === 0 ? "Your business pays payout principal only. The Nettmark payout fee is waived." : businessPayoutFeeBps == null ? "Fee estimate unavailable. Final charges are determined securely when settling." : "Businesses are charged payout principal plus the Nettmark payout fee. The affiliate still receives principal only."}
+                {!businessPayoutFeeLoaded ? "Loading payout fee details…" : businessPayoutFeeBps === 0 ? "Your business pays payout principal only. The Nettmark payout fee is waived." : businessPayoutFeeBps == null ? "Fee estimate unavailable. Final charges are determined securely when settling." : "Businesses are charged payout principal plus the Nettmark payout fee. The affiliate still receives principal only."}
               </p>
               <p className="mt-1 text-xs text-[var(--muted-foreground)]">
                 Payouts are only settleable after the 14-day Stripe connect window and once the affiliate has connected Stripe.

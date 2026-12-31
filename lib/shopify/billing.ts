@@ -135,10 +135,31 @@ export async function ownedBilling(admin: SupabaseClient, businessId: string) {
   if (!await claimShopifyBilling(admin, businessId, row.shop_domain, false)) throw new Error('stripe_billing_required');
   return row;
 }
+/** Shopify trial end: activation (createdAt) + trialDays. Null when the subscription has no trial. */
+export function shopifyTrialEnd(subscription: Pick<ShopifySubscription, 'trialDays' | 'createdAt'>): string | null {
+  if (!subscription.trialDays || subscription.trialDays <= 0 || !subscription.createdAt) return null;
+  const created = Date.parse(subscription.createdAt);
+  return Number.isFinite(created) ? new Date(created + subscription.trialDays * 86400000).toISOString() : null;
+}
+
 export async function syncShopifyBilling(admin: SupabaseClient, businessId: string, shop: string, subscription: ShopifySubscription, observed: string) {
   mapShopifyStatus(subscription.status); // Reject unknown statuses before persistence.
+  // Only trust trial fields when Shopify returned them; otherwise keep the stored trial end untouched.
+  const trialKnown = typeof subscription.trialDays === 'number';
+  const trialEnd = shopifyTrialEnd(subscription);
+  const trialing = subscription.status === 'ACTIVE' && Boolean(trialEnd && Date.parse(trialEnd) > Date.now());
+  // Shopify's currentPeriodEnd during a trial is the end of the first paid 30-day period after the trial.
+  // While trialing, store the trial end instead, because the entitlement period end is what the app shows as "trial ends".
+  const periodEnd = trialing ? trialEnd : subscription.currentPeriodEnd || null;
+  // Record this subscription's own trial end before reconciling, so trialing/active is decided from it
+  // (a previous subscription's trial end must not carry over).
+  if (trialKnown) {
+    const { error: trialError } = await admin.from('shopify_app_subscriptions').update({ trial_end: trialEnd })
+      .eq('business_id', businessId).eq('shop_domain', shop).eq('shopify_app_subscription_id', subscription.id);
+    if (trialError) throw new Error('database');
+  }
   const { error } = await admin.rpc('sync_shopify_billing', { p_business: businessId, p_shop: shop,
-    p_state: { id: subscription.id, status: subscription.status, currentPeriodEnd: subscription.currentPeriodEnd || null }, p_observed: observed });
+    p_state: { id: subscription.id, status: subscription.status, currentPeriodEnd: periodEnd }, p_observed: observed });
   if (error) throw new Error('database');
 }
 export async function confirmShopifyBilling(admin: SupabaseClient, businessId: string, request = fetch) {
