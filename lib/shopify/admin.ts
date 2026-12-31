@@ -1,13 +1,21 @@
 import { env, hasRequiredScopes, validShop } from "./security";
+import { adminTokenRefresh } from "./adminTokenContext";
 
 // Shared Admin GraphQL transport; callers classify API/user errors without logging bodies.
 export async function adminGraphql(shop: string, token: string, query: string, variables: Record<string, unknown> = {}, request = fetch, failure = 'admin_api_failed') {
   const version = process.env.SHOPIFY_API_VERSION?.trim() || '2026-10';
   if (!validShop(shop) || !/^\d{4}-\d{2}$/.test(version)) throw new Error('configuration');
-  const response = await request(`https://${shop}/admin/api/${version}/graphql.json`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Shopify-Access-Token': token },
+  const send = (accessToken: string) => request(`https://${shop}/admin/api/${version}/graphql.json`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Shopify-Access-Token': accessToken },
     body: JSON.stringify({ query, variables }), signal: AbortSignal.timeout(15000), redirect: 'error', cache: 'no-store',
   });
+  let response = await send(token);
+  const refresher = response.status === 401 ? adminTokenRefresh(shop) : undefined;
+  if (refresher) {
+    // Token rejected before its stored expiry: refresh once with the stored refresh token and retry.
+    console.warn('[shopify] Admin API rejected access token; refreshing once', { shop });
+    response = await send(await refresher.refresh(token));
+  }
   if (!response.ok) throw new Error(failure);
   return response.json();
 }
@@ -74,11 +82,14 @@ export async function revokeAccess(shop: string, token: string, request = fetch)
   if (!validShop(shop)) throw new Error("invalid_shop");
   const version = process.env.SHOPIFY_API_VERSION?.trim() || "2026-10";
   if (!/^\d{4}-\d{2}$/.test(version)) throw new Error("configuration");
-  const response = await request(`https://${shop}/admin/api/${version}/graphql.json`, {
-    method: "POST", headers: { "Content-Type": "application/json", "X-Shopify-Access-Token": token },
+  const send = (accessToken: string) => request(`https://${shop}/admin/api/${version}/graphql.json`, {
+    method: "POST", headers: { "Content-Type": "application/json", "X-Shopify-Access-Token": accessToken },
     body: JSON.stringify({ query: "mutation NettmarkUninstall { appUninstall { app { id } userErrors { field message } } }" }),
     signal: AbortSignal.timeout(15000), redirect: "error", cache: "no-store",
   });
+  let response = await send(token);
+  const refresher = response.status === 401 ? adminTokenRefresh(shop) : undefined;
+  if (refresher) response = await send(await refresher.refresh(token));
   if (!response.ok) throw new Error("revoke_access");
   const data = await response.json();
   if (data.errors?.length || !data.data?.appUninstall || data.data.appUninstall.userErrors?.length) throw new Error("revoke_access");

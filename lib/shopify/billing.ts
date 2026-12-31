@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { adminGraphql } from './admin';
-import { validAccessToken } from './tokens';
+import { validAccessToken, forceRefreshAccessToken, withShopToken } from './tokens';
+import { withAdminTokenRefresh } from './adminTokenContext';
 import { isStripeBillingEligible, resolveBillingRoute } from './billingRoute';
 import { BUSINESS_GROWTH_TRIAL_DAYS } from '../../utils/businessSubscriptions';
 
@@ -143,9 +144,8 @@ export async function syncShopifyBilling(admin: SupabaseClient, businessId: stri
 export async function confirmShopifyBilling(admin: SupabaseClient, businessId: string, request = fetch) {
   const row = await ownedBilling(admin, businessId);
   if (row.mutation_pending) throw new Error('subscription_reconciliation_required');
-  const token = await validAccessToken(admin, row.shop_domain, businessId, request);
   const observed = new Date().toISOString();
-  const subscription = await querySubscription(row.shop_domain, token, row.shopify_app_subscription_id, request);
+  const subscription = await withShopToken(admin, row.shop_domain, businessId, token => querySubscription(row.shop_domain, token, row.shopify_app_subscription_id, request), request);
   if (subscription) await syncShopifyBilling(admin, businessId, row.shop_domain, subscription, observed);
   return subscription;
 }
@@ -164,6 +164,8 @@ export async function changeShopifyPlan(admin: SupabaseClient, businessId: strin
   };
   try {
     const token = await validAccessToken(admin, row.shop_domain, businessId, request);
+    const shop = row.shop_domain;
+    return await withAdminTokenRefresh({ shop, refresh: rejected => forceRefreshAccessToken(admin, shop, businessId, rejected, request) }, async () => {
     const current = await querySubscription(row.shop_domain, token, row.shopify_app_subscription_id, request);
     if (plan === 'free') {
       if (current && ['ACTIVE', 'FROZEN', 'PENDING'].includes(current.status)) {
@@ -198,6 +200,7 @@ export async function changeShopifyPlan(admin: SupabaseClient, businessId: strin
       trial_used: Boolean(row.trial_used || trialEligible), // Like Stripe subscription history, an offered trial cannot be restarted.
       trial_end: sub.trialDays && sub.createdAt ? new Date(Date.parse(sub.createdAt) + sub.trialDays * 86400000).toISOString() : null });
     return { url: created.confirmationUrl };
+    });
   } catch (error) {
     if (!mutationSent || (error instanceof Error && ['billing_create_rejected', 'billing_cancel_rejected', 'growth_unavailable_currency', 'configuration'].includes(error.message))) await save({});
     throw error;

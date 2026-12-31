@@ -1,7 +1,7 @@
 import { deletePixel } from "../../../../lib/shopify/pixel";
 import { NextRequest, NextResponse } from "next/server";
 import { requireBusiness, errorReason, errorStatus } from "../../../../lib/shopify/server";
-import { validAccessToken, clearedTokens } from "../../../../lib/shopify/tokens";
+import { withShopToken, clearedTokens } from "../../../../lib/shopify/tokens";
 import { revokeAccess } from "../../../../lib/shopify/admin";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,9 +15,9 @@ export async function POST(req: NextRequest) {
     if (lookupError) throw new Error("database");
     if (!store) return NextResponse.json({ ok: true });
     if (store.access_token_encrypted) {
-      try { await deletePixel(store.shop_domain, await validAccessToken(admin, store.shop_domain, businessId)); }
+      try { await withShopToken(admin, store.shop_domain, businessId, token => deletePixel(store.shop_domain, token)); }
       catch { console.warn("[shopify] pixel_delete_failed", { shop: store.shop_domain }); }
-      try { await revokeAccess(store.shop_domain, await validAccessToken(admin, store.shop_domain, businessId)); }
+      try { await withShopToken(admin, store.shop_domain, businessId, token => revokeAccess(store.shop_domain, token)); }
       catch { console.warn("[shopify] access revocation failed", { shop: store.shop_domain }); }
     }
     const { error } = await admin.from("shopify_stores").update({ status: "disconnected", pixel_status: "inactive", pixel_id: null, pixel_error: null, pixel_updated_at: new Date().toISOString(), ...clearedTokens, updated_at: new Date().toISOString() }).eq("id", id).eq("business_id", businessId);

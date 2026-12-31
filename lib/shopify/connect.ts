@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { registerWebhooks } from './admin';
 import { activatePixel } from './pixel';
-import { validAccessToken, encryptedTokens } from './tokens';
+import { withShopToken, encryptedTokens } from './tokens';
 
 export async function connectShop(admin: SupabaseClient, businessId: string, shop: string, scopes: string[], credentials: ReturnType<typeof encryptedTokens>, base: string) {
   const { data: existing, error: lookupError } = await admin.from("shopify_stores").select("id,business_id,status").eq("shop_domain", shop).maybeSingle();
@@ -22,10 +22,10 @@ export async function connectShop(admin: SupabaseClient, businessId: string, sho
     const { error } = await admin.from("shopify_stores").insert(connection);
     if (error) throw new Error(error.code === "23505" ? "shop_already_connected" : "database");
   }
-  try { await registerWebhooks(shop, await validAccessToken(admin, shop, businessId), base); }
+  try { await withShopToken(admin, shop, businessId, token => registerWebhooks(shop, token, base)); }
   catch { console.warn("[shopify] uninstall webhook registration failed", { shop }); }
   try {
-    const pixel = await activatePixel(shop, await validAccessToken(admin, shop, businessId), base);
+    const pixel = await withShopToken(admin, shop, businessId, token => activatePixel(shop, token, base));
     const { error } = await admin.from("shopify_stores").update(pixel).eq("shop_domain", shop).eq("business_id", businessId).eq("status", "connected").eq("installed_at", now);
     if (error) throw new Error("database");
   } catch { console.warn("[shopify] pixel_status_failed", { shop }); }
