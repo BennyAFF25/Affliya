@@ -14,7 +14,7 @@ import { termsAcceptanceCurrent, termsProfileColumns } from "@/../utils/legal/ve
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
-  const requested = new URL(req.url).searchParams.get("offerId") || "";
+  const requested = req?.url ? new URL(req.url).searchParams.get("offerId") || "" : "";
   const supabase = createRouteHandlerClient({ cookies });
   const { data: { user }, error: authError } = await supabase.auth.getUser();
   if (authError || !user?.email) return NextResponse.json({ error: "Please sign in to continue." }, { status: 401 });
